@@ -16,6 +16,7 @@
   const {
     HAND_EMA_ALPHA,
     POSE_EMA_ALPHA,
+    HAND_FEATURES_16,
     HAND_FEATURES_90,
     TRAJ_SEQ_LEN,
     TRAJ_NUM_FEATURES,
@@ -50,6 +51,8 @@
     extractDynamicFrameFeatures,
     smoothLandmarksEMA,
     canonicalizeHand3D,
+    computePalmNormalUnit,
+    extractHand16Angles,
     extractHand90Features,
     standardizeFeatures,
     standardizeTrajectorySequence,
@@ -111,7 +114,10 @@
     'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Z'
   ]);
   const STATIC_SPACE_LABEL = 'ESPACIO';
-  const SPELL_SESSION_HOLD_MS = 2800;
+  const SPELL_SESSION_HOLD_MS = 1800;
+  const SPELL_CANDIDATE_PAUSE_WORDS_MS = 180;
+  const DYNAMIC_MAX_THRESHOLD = 0.58;
+  const DYNAMIC_SECOND_MARGIN = 0.14;
   const MAX_TRAIL_POINTS = 14;
   const HUD_TOP2_THROTTLE_MS = 140;
   const MIN_FRAME_INTERVAL_MS = 16;
@@ -126,7 +132,7 @@
   const CHAT_SENDER = 'Ciudadano (Cámara IA)';
   const DEFAULT_SENTENCE = 'Muestra una seña y mantenla un instante para empezar la oración.';
   const DEFAULT_LAST_DETECT = 'Última seña: — · Confianza: —';
-  const DEFAULT_PROGRESS_LABEL = 'Reconocimiento unificado LSP (118 señas + alfabeto)';
+  const DEFAULT_PROGRESS_LABEL = 'Reconocimiento unificado LSP (palabras + alfabeto)';
 
   const STATUS_TEXT = {
     idle: 'Cámara inactiva',
@@ -354,65 +360,117 @@
     };
   }
 
-  async function loadGraphModelAtDir(dir, expectedMetadataName) {
-    const metaRes = await withTimeout(fetch(`${dir}/metadata.json`, { cache: 'default' }), LOAD_TIMEOUT_MS);
-    if (!metaRes.ok) throw new Error(`metadata-http-${metaRes.status}`);
-    const metadata = await metaRes.json();
-    const model = await withTimeout(window.tf.loadGraphModel(`${dir}/model.json`), LOAD_TIMEOUT_MS);
-    return { dir, metadata, model, modelFormat: 'graph-model', name: expectedMetadataName };
-  }
-
-  async function loadAdaptiveStaticModel(dir, expectedMetadataName) {
-    const [metaRes, modelRes] = await Promise.all([
-      withTimeout(fetch(`${dir}/metadata.json`, { cache: 'default' }), LOAD_TIMEOUT_MS),
-      withTimeout(fetch(`${dir}/model.json`, { cache: 'default' }), LOAD_TIMEOUT_MS)
-    ]);
-    if (!metaRes.ok) throw new Error(`metadata-http-${metaRes.status}`);
+  async function loadTfModelAuto(modelUrl) {
+    const modelRes = await withTimeout(fetch(modelUrl, { cache: 'default' }), LOAD_TIMEOUT_MS);
     if (!modelRes.ok) throw new Error(`model-http-${modelRes.status}`);
-
-    const [metadata, modelJson] = await Promise.all([metaRes.json(), modelRes.json()]);
+    const modelJson = await modelRes.json();
     const declaredFormat = modelJson && typeof modelJson.format === 'string'
       ? modelJson.format.toLowerCase()
       : 'graph-model';
+    const dir = modelUrl.replace(/\/model\.json(?:\?.*)?$/, '');
 
-    let model = null;
     if (declaredFormat === 'layers-model') {
       if (typeof window.tf.loadLayersModel !== 'function') {
         throw new Error('tfjs-layers-loader-unavailable');
       }
-      const topo = modelJson.modelTopology;
-      if (topo && !topo.class_name && Array.isArray(topo.layers)) {
-        model = await withTimeout(
-          window.tf.loadLayersModel(createKeras3LayersIOHandler(dir, modelJson)),
-          LOAD_TIMEOUT_MS
-        );
-      } else {
-        model = await withTimeout(window.tf.loadLayersModel(`${dir}/model.json`), LOAD_TIMEOUT_MS);
+      try {
+        const model = await withTimeout(window.tf.loadLayersModel(modelUrl), LOAD_TIMEOUT_MS);
+        return { model, modelFormat: 'layers-model', modelJson };
+      } catch (layersErr) {
+        const topo = modelJson && modelJson.modelTopology;
+        if (topo && !topo.class_name && Array.isArray(topo.layers)) {
+          const model = await withTimeout(
+            window.tf.loadLayersModel(createKeras3LayersIOHandler(dir, modelJson)),
+            LOAD_TIMEOUT_MS
+          );
+          return { model, modelFormat: 'layers-model', modelJson };
+        }
+        throw layersErr;
       }
-    } else {
-      model = await withTimeout(window.tf.loadGraphModel(`${dir}/model.json`), LOAD_TIMEOUT_MS);
     }
 
-    return { dir, metadata, model, modelFormat: declaredFormat, name: expectedMetadataName };
+    const model = await withTimeout(window.tf.loadGraphModel(modelUrl), LOAD_TIMEOUT_MS);
+    return { model, modelFormat: 'graph-model', modelJson };
+  }
+
+  async function loadModelBundleAtDir(dir, expectedMetadataName) {
+    const metaRes = await withTimeout(fetch(`${dir}/metadata.json`, { cache: 'default' }), LOAD_TIMEOUT_MS);
+    if (!metaRes.ok) throw new Error(`metadata-http-${metaRes.status}`);
+    const [metadata, loaded] = await Promise.all([
+      metaRes.json(),
+      loadTfModelAuto(`${dir}/model.json`)
+    ]);
+    return {
+      dir,
+      metadata,
+      model: loaded.model,
+      modelFormat: loaded.modelFormat,
+      name: expectedMetadataName
+    };
+  }
+
+  function runTfModelSync(entry, inputTensor) {
+    return window.tf.tidy(() => {
+      const preferPredict =
+        entry.modelFormat === 'layers-model' || typeof entry.model.execute !== 'function';
+      let out = null;
+      if (preferPredict) {
+        out = entry.model.predict(inputTensor);
+      } else {
+        try {
+          out = entry.model.execute(inputTensor);
+        } catch (_execErr) {
+          out = entry.model.predict(inputTensor);
+        }
+      }
+      if (Array.isArray(out)) {
+        for (let i = 1; i < out.length; i += 1) {
+          if (out[i] && typeof out[i].dispose === 'function') out[i].dispose();
+        }
+        return out[0];
+      }
+      return out;
+    });
   }
 
   function warmupTfModel(entry, shape) {
     if (!entry || !entry.model || !window.tf) return;
     const dummy = window.tf.zeros(shape, 'float32');
     try {
-      const out = window.tf.tidy(() => entry.model.predict(dummy));
-      if (Array.isArray(out)) {
-        out.forEach((t) => {
-          if (t && typeof t.dataSync === 'function') t.dataSync();
-          if (t && typeof t.dispose === 'function') t.dispose();
-        });
-      } else if (out) {
+      const out = runTfModelSync(entry, dummy);
+      if (out) {
         if (typeof out.dataSync === 'function') out.dataSync();
         if (typeof out.dispose === 'function') out.dispose();
       }
     } finally {
       if (dummy && typeof dummy.dispose === 'function') dummy.dispose();
     }
+  }
+
+  function resolveStaticFeatureCount(meta) {
+    if (!meta) return HAND_FEATURES_16;
+    if (meta.featureMode === 'angles_16d' || meta.numFeatures === HAND_FEATURES_16) {
+      return HAND_FEATURES_16;
+    }
+    if (meta.featureMode === 'hand_90d' || meta.numFeatures === HAND_FEATURES_90) {
+      return HAND_FEATURES_90;
+    }
+    return typeof meta.numFeatures === 'number' && meta.numFeatures > 0 ? meta.numFeatures : HAND_FEATURES_16;
+  }
+
+  function logSettledModelBundle(label, result) {
+    if (result.status === 'fulfilled' && result.value) {
+      const bundle = result.value;
+      const meta = bundle.metadata || {};
+      const classCount = Array.isArray(meta.labels) ? meta.labels.length : (meta.numClasses || 0);
+      const featMode = meta.featureMode || (meta.sequenceLength ? `${meta.sequenceLength}x${meta.numFeatures}` : `${meta.numFeatures || '?'}d`);
+      console.info(
+        `[SeñaSegura · TF.js] Modelo cargado: ${bundle.name} | formato=${bundle.modelFormat} | clases=${classCount} | features=${featMode}`
+      );
+      return bundle;
+    }
+    console.warn(`[SeñaSegura · TF.js] Falló la carga de ${label}:`, result.reason);
+    return null;
   }
 
   function loadTfModels({ onProgress } = {}) {
@@ -442,27 +500,66 @@
         await window.tf.ready();
 
         const root = resolveRelativeModelsRoot();
-        report('Descargando modelos IA LSP (vocabulario, alfabeto 3D y trayectorias)…');
-        const [dynamic, alphabet, trajectory] = await Promise.all([
-          loadGraphModelAtDir(`${root}/model_palabras_lsp_pucp118`, 'model_palabras_lsp_pucp118'),
-          loadAdaptiveStaticModel(`${root}/model_alfabeto_estatico_lsp`, 'model_alfabeto_estatico_lsp'),
-          loadGraphModelAtDir(`${root}/model_alfabeto_lsp_dinamico`, 'model_alfabeto_lsp_dinamico')
+        report('Descargando modelos IA LSP (palabras, alfabeto estático y trayectorias)…');
+        const [dynRes, alphaRes, trajRes] = await Promise.allSettled([
+          loadModelBundleAtDir(`${root}/model_palabras_lsp_core`, 'model_palabras_lsp_core'),
+          loadModelBundleAtDir(`${root}/model_alfabeto_estatico_lsp`, 'model_alfabeto_estatico_lsp'),
+          loadModelBundleAtDir(`${root}/model_alfabeto_lsp_dinamico`, 'model_alfabeto_lsp_dinamico')
         ]);
 
-        if ((alphabet.metadata.numFeatures || HAND_FEATURES_90) !== HAND_FEATURES_90) {
-          throw new Error('alfabeto-3d-features-mismatch');
-        }
-        if (
-          (trajectory.metadata.sequenceLength || TRAJ_SEQ_LEN) !== TRAJ_SEQ_LEN ||
-          (trajectory.metadata.numFeatures || TRAJ_NUM_FEATURES) !== TRAJ_NUM_FEATURES
-        ) {
-          throw new Error('trayectoria-3d-shape-mismatch');
-        }
+        let dynamic = logSettledModelBundle('model_palabras_lsp_core', dynRes);
+        let alphabet = logSettledModelBundle('model_alfabeto_estatico_lsp', alphaRes);
+        let trajectory = logSettledModelBundle('model_alfabeto_lsp_dinamico', trajRes);
 
         report('Preparando redes neuronales en tu navegador…');
-        warmupTfModel(dynamic, [1, dynamic.metadata.sequenceLength || DYNAMIC_SEQ_LEN, dynamic.metadata.numFeatures || DYNAMIC_NUM_FEATURES]);
-        warmupTfModel(alphabet, [1, HAND_FEATURES_90]);
-        warmupTfModel(trajectory, [1, TRAJ_SEQ_LEN, TRAJ_NUM_FEATURES]);
+        if (dynamic) {
+          try {
+            warmupTfModel(dynamic, [
+              1,
+              dynamic.metadata.sequenceLength || DYNAMIC_SEQ_LEN,
+              dynamic.metadata.numFeatures || DYNAMIC_NUM_FEATURES
+            ]);
+          } catch (warmErr) {
+            console.warn('[SeñaSegura · TF.js] Error en warmup de model_palabras_lsp_core:', warmErr);
+            dynamic = null;
+          }
+        }
+
+        if (alphabet) {
+          const staticDim = resolveStaticFeatureCount(alphabet.metadata);
+          if (staticDim !== HAND_FEATURES_16 && staticDim !== HAND_FEATURES_90) {
+            console.warn('[SeñaSegura · TF.js] Dimensión estática no soportada:', staticDim);
+            alphabet = null;
+          } else {
+            try {
+              warmupTfModel(alphabet, [1, staticDim]);
+            } catch (warmErr) {
+              console.warn('[SeñaSegura · TF.js] Error en warmup de model_alfabeto_estatico_lsp:', warmErr);
+              alphabet = null;
+            }
+          }
+        }
+
+        if (trajectory) {
+          if (
+            (trajectory.metadata.sequenceLength || TRAJ_SEQ_LEN) !== TRAJ_SEQ_LEN ||
+            (trajectory.metadata.numFeatures || TRAJ_NUM_FEATURES) !== TRAJ_NUM_FEATURES
+          ) {
+            console.warn('[SeñaSegura · TF.js] Shape incompatible en model_alfabeto_lsp_dinamico');
+            trajectory = null;
+          } else {
+            try {
+              warmupTfModel(trajectory, [1, TRAJ_SEQ_LEN, TRAJ_NUM_FEATURES]);
+            } catch (warmErr) {
+              console.warn('[SeñaSegura · TF.js] Error en warmup de model_alfabeto_lsp_dinamico:', warmErr);
+              trajectory = null;
+            }
+          }
+        }
+
+        if (!dynamic && !alphabet && !trajectory) {
+          throw new Error('all-tf-models-failed');
+        }
 
         loadedTfModels = { dynamic, alphabet, trajectory };
         activeTfStatusSnapshot = {
@@ -526,6 +623,7 @@
     analyzeTrajectory3D,
     extractDynamicFrameFeatures,
     canonicalizeHand3D,
+    extractHand16Angles,
     extractHand90Features,
     standardizeFeatures,
     standardizeTrajectorySequence,
@@ -1307,7 +1405,7 @@
         placeholderText.textContent = 'Modelos IA listos. Permite el acceso a la cámara si el navegador lo solicita.';
       } else {
         statusText.textContent = 'Descargando modelos IA…';
-        placeholderText.textContent = 'Cargando motor MediaPipe y redes neuronales LSP (118 señas y alfabeto)… Permite el acceso a la cámara si el navegador lo solicita.';
+        placeholderText.textContent = 'Cargando motor MediaPipe y redes neuronales LSP (palabras y alfabeto)… Permite el acceso a la cámara si el navegador lo solicita.';
       }
       btnStart.focus();
 
@@ -1706,7 +1804,7 @@
       return `Enfoque: “${label1}” (${p1}%)`;
     }
 
-    /* ---------- Inferencia TensorFlow.js (118 señas + Micro-GRU + Alfabeto 90D) ---------- */
+    /* ---------- Inferencia TensorFlow.js (Palabras Core LSP + Micro-GRU + Alfabeto 16D/90D) ---------- */
     function evaluateDynamicWordsTf(results, now, handCount, bio, options = {}) {
       const dynEntry = tfModels && tfModels.dynamic;
       if (!dynEntry || !dynEntry.model || !window.tf) return;
@@ -1715,9 +1813,14 @@
       const meta = dynEntry.metadata || {};
       const seqLen = meta.sequenceLength || DYNAMIC_SEQ_LEN;
       const numFeat = meta.numFeatures || DYNAMIC_NUM_FEATURES;
-      const threshold = typeof meta.confidenceThreshold === 'number' ? meta.confidenceThreshold : 0.7;
+      const threshold = Math.min(
+        typeof meta.confidenceThreshold === 'number' ? meta.confidenceThreshold : DYNAMIC_MAX_THRESHOLD,
+        DYNAMIC_MAX_THRESHOLD
+      );
       const labels = Array.isArray(meta.labels) ? meta.labels : [];
-      const spellPossible = Boolean(tfModels && tfModels.alphabet && handCount === 1 && bio.activity === 'estatico');
+      const spellPossible = Boolean(
+        tfModels && tfModels.alphabet && handCount === 1 && bio.activity === 'estatico' && spellCandidate.label
+      );
 
       const vec = extractDynamicFrameFeatures(smoothedPoseLandmarks || latestPoseLandmarks, results);
       if (dynamicSeqBuffer.length >= seqLen) dynamicSeqBuffer.shift();
@@ -1752,16 +1855,23 @@
         flat.set(dynamicSeqBuffer[t], t * numFeat);
       }
 
+      let inputTensor = null;
       let outTensor = null;
       try {
-        outTensor = window.tf.tidy(() => {
-          const input = window.tf.tensor3d(flat, [1, seqLen, numFeat], 'float32');
-          const out = dynEntry.model.predict(input);
-          return Array.isArray(out) ? out[0] : out;
-        });
+        inputTensor = window.tf.tensor3d(flat, [1, seqLen, numFeat], 'float32');
+        outTensor = runTfModelSync(dynEntry, inputTensor);
       } catch (err) {
         isDynamicInferring = false;
         console.warn('[Cámara IA · Dinámico]', err);
+        return;
+      } finally {
+        if (inputTensor && typeof inputTensor.dispose === 'function') {
+          inputTensor.dispose();
+        }
+      }
+
+      if (!outTensor || typeof outTensor.data !== 'function') {
+        isDynamicInferring = false;
         return;
       }
 
@@ -1802,15 +1912,17 @@
           const gloss = bestIdx >= 0 ? labels[bestIdx] : '';
           const word = humanizeGloss(gloss);
           const secondWord = secondIdx >= 0 ? humanizeGloss(labels[secondIdx]) : '';
+          const safeSecondProb = secondProb >= 0 ? secondProb : 0;
+          const marginOk = bestProb - safeSecondProb >= DYNAMIC_SECOND_MARGIN;
 
           if (word && (!spellPossible || bestProb >= 0.4)) {
             updateHud(
-              { top2Text: formatTop2Text(word, bestProb, secondWord, secondProb) },
+              { top2Text: formatTop2Text(word, bestProb, secondWord, safeSecondProb) },
               evalNow
             );
           }
 
-          if (IGNORED_GLOSSES.has(topRawLabel) || !word || bestProb < threshold) {
+          if (IGNORED_GLOSSES.has(topRawLabel) || !word || bestProb < threshold || !marginOk) {
             resetDynamicCandidate();
             if (!spellPossible) {
               setProgress(0);
@@ -1836,7 +1948,7 @@
 
           latestDescriptorSnapshot = Object.freeze({
             level: visionEngine ? visionEngine.level : 2,
-            source: 'dynamic_118',
+            source: 'dynamic_lsp_core',
             gestureId: `dyn:${gloss}`,
             gloss,
             word,
@@ -2269,41 +2381,49 @@
         });
     }
 
-    function evaluateAlphabetTf(raw90, pts, quickSteady, now, singleHandCtx = null, aspect = 4 / 3) {
+    function evaluateStaticAlphabetTf(pts, quickSteady, now, singleHandCtx, aspect = 4 / 3) {
       const alphaEntry = tfModels && tfModels.alphabet;
-      if (!alphaEntry || !alphaEntry.model || !window.tf || isAlphabetInferring) return;
+      if (!alphaEntry || !alphaEntry.model || !window.tf || !singleHandCtx || isAlphabetInferring) return;
 
       const meta = alphaEntry.metadata || {};
-      const threshold = typeof meta.confidenceThreshold === 'number' ? meta.confidenceThreshold : 0.72;
+      const threshold = typeof meta.confidenceThreshold === 'number' ? meta.confidenceThreshold : 0.70;
       const labels = Array.isArray(meta.labels) ? meta.labels : [];
-      const features = standardizeFeatures(raw90, meta.scalerMean, meta.scalerStd);
+      const expectedDim = resolveStaticFeatureCount(meta);
+      const rawFeatures = expectedDim === HAND_FEATURES_16
+        ? extractHand16Angles(singleHandCtx.worldFor90, singleHandCtx.rawMpSide)
+        : extractHand90Features(singleHandCtx.worldFor90, singleHandCtx.rawMpSide);
+
+      const modelInputs = alphaEntry.model && alphaEntry.model.inputs;
+      const modelInputShape = Array.isArray(modelInputs) && modelInputs[0] && Array.isArray(modelInputs[0].shape)
+        ? modelInputs[0].shape
+        : null;
+      const modelExpectedDim = modelInputShape ? modelInputShape[modelInputShape.length - 1] : expectedDim;
+      if (rawFeatures.length !== expectedDim || (typeof modelExpectedDim === 'number' && modelExpectedDim > 0 && modelExpectedDim !== rawFeatures.length)) {
+        return;
+      }
+
+      const features = standardizeFeatures(rawFeatures, meta.scalerMean, meta.scalerStd);
       const tokenAtCall = sessionToken;
       const epochAtCall = trajEpoch;
       const ptsSnapshot = Array.isArray(pts) ? pts.map((p) => ({ x: p.x, y: p.y, z: p.z })) : null;
       const posturesSnapshot = detectCanonicalHandPostures(ptsSnapshot);
-      const geometricId = singleHandCtx
-        ? classifyHand(singleHandCtx.primaryHand, aspect, singleHandCtx.worldFor90, { handedness: singleHandCtx.rawMpSide }).id
-        : null;
+      const geometricId = classifyHand(
+        singleHandCtx.primaryHand,
+        aspect,
+        singleHandCtx.worldFor90,
+        { handedness: singleHandCtx.rawMpSide }
+      ).id;
       const steadyAtCall = Boolean(quickSteady);
       isAlphabetInferring = true;
 
       let inputTensor = null;
       let outTensor = null;
       try {
-        inputTensor = window.tf.tensor2d(features, [1, HAND_FEATURES_90], 'float32');
-        outTensor = window.tf.tidy(() => {
-          const out = alphaEntry.model.predict(inputTensor);
-          if (Array.isArray(out)) {
-            for (let i = 1; i < out.length; i += 1) {
-              if (out[i] && typeof out[i].dispose === 'function') out[i].dispose();
-            }
-            return out[0];
-          }
-          return out;
-        });
+        inputTensor = window.tf.tensor2d(features, [1, rawFeatures.length], 'float32');
+        outTensor = runTfModelSync(alphaEntry, inputTensor);
       } catch (err) {
         isAlphabetInferring = false;
-        console.warn('[Cámara IA · Alfabeto 3D]', err);
+        console.warn('[Cámara IA · Alfabeto Estático]', err);
         return;
       } finally {
         if (inputTensor && typeof inputTensor.dispose === 'function') {
@@ -2333,20 +2453,22 @@
             geometricId
           });
 
-          const rawLabel = refined ? refined.label : (top3[0] ? top3[0].label : '');
-          const bestProb = refined ? refined.score : (top3[0] ? top3[0].score : 0);
-          const secondCandidate = top3.find((c) => c && c.label !== rawLabel) || top3[1];
-          const secondLabelRaw = secondCandidate ? secondCandidate.label : '';
-          const secondProb = secondCandidate ? secondCandidate.score : 0;
+          const rawLabel = ptsSnapshot ? (refined ? refined.label : '') : (top3[0] ? top3[0].label : '');
+          const bestProb = ptsSnapshot ? (refined ? refined.score : 0) : (top3[0] ? top3[0].score : 0);
+          const secondCandidate = top3.find((c) => c && c.label && c.label !== rawLabel && c.label !== 'U') || top3[1];
+          const secondLabelRaw = rawLabel && secondCandidate ? secondCandidate.label : '';
+          const secondProb = rawLabel && secondCandidate ? secondCandidate.score : 0;
 
-          recentStaticHistory.push({
-            at: evalNow,
-            top1: rawLabel,
-            top1Prob: bestProb,
-            top3,
-            postures: posturesSnapshot,
-            refinedByGeom: Boolean(refined && refined.refined)
-          });
+          if (rawLabel) {
+            recentStaticHistory.push({
+              at: evalNow,
+              top1: rawLabel,
+              top1Prob: bestProb,
+              top3,
+              postures: posturesSnapshot,
+              refinedByGeom: Boolean(refined && refined.refined)
+            });
+          }
           while (
             recentStaticHistory.length > 0 &&
             (evalNow - recentStaticHistory[0].at > STATIC_HISTORY_MAX_MS || recentStaticHistory.length > 24)
@@ -2358,8 +2480,8 @@
 
           let resolvedLabel = null;
           let resolvedScore = 0;
-          if (staticAllowed && bestProb >= threshold) {
-            if (rawLabel === STATIC_SPACE_LABEL || rawLabel === '') {
+          if (staticAllowed && rawLabel && bestProb >= threshold) {
+            if (rawLabel === STATIC_SPACE_LABEL) {
               const canInsertSpace =
                 sentenceTokens.length > 0 && sentenceTokens[sentenceTokens.length - 1].kind !== 'space';
               if (canInsertSpace) {
@@ -2372,21 +2494,23 @@
             }
           }
 
-          updateHud(
-            {
-              top2Text: formatTop2Text(
-                displaySpellLabel(rawLabel),
-                bestProb,
-                displaySpellLabel(secondLabelRaw),
-                secondProb
-              )
-            },
-            evalNow
-          );
+          if (rawLabel && (steadyAtCall || bestProb >= threshold)) {
+            updateHud(
+              {
+                top2Text: formatTop2Text(
+                  displaySpellLabel(rawLabel),
+                  bestProb,
+                  displaySpellLabel(secondLabelRaw),
+                  secondProb
+                )
+              },
+              evalNow
+            );
+          }
 
           latestDescriptorSnapshot = Object.freeze({
             level: visionEngine ? visionEngine.level : 2,
-            source: 'alphabet_lsp_3d',
+            source: 'alphabet_estatico_lsp',
             gestureId: resolvedLabel ? `spell:${resolvedLabel}` : null,
             trajectory: trajectoryState.label,
             confidence: resolvedScore || bestProb,
@@ -2403,6 +2527,7 @@
               cand.label &&
               cand.label !== STATIC_SPACE_LABEL &&
               cand.label !== rawLabel &&
+              cand.label !== 'U' &&
               cand.score >= 0.05 &&
               spellAlts.length < 3
             ) {
@@ -2412,7 +2537,7 @@
           feedSpellLetter(resolvedLabel, resolvedScore, evalNow, spellAlts);
         })
         .catch((err) => {
-          console.warn('[Cámara IA · Alfabeto 3D]', err);
+          console.warn('[Cámara IA · Alfabeto Estático]', err);
         })
         .finally(() => {
           isAlphabetInferring = false;
@@ -2607,27 +2732,39 @@
           elbowDeg: bio.rightElbowDeg !== null ? bio.rightElbowDeg : bio.leftElbowDeg
         });
         const wideArmMotion = detectWideArmMotion(wristMacroBuffer);
+        const enieBaseContext = Boolean(
+          curPostures.enieFoldedPosture &&
+          (TRAJ_DYNAMIC_LABELS.has(trajectoryState.label) ||
+            (lastStaticConfirmed.at > 0 &&
+              now - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS &&
+              (lastStaticConfirmed.label === 'N' || lastStaticConfirmed.label === 'M')) ||
+            recentStaticHistory.some(
+              (h) => h && now - h.at <= 800 && (h.top1 === 'N' || h.top1 === 'M')
+            ))
+        );
         const tracingDynamicLetter = Boolean(
-          curPostures.pinkyOnlyExtended ||
-          curPostures.indexOnlyExtended ||
-          curPostures.enieFoldedPosture ||
+          (!quickSteady && (curPostures.pinkyOnlyExtended || curPostures.indexOnlyExtended)) ||
+          enieBaseContext ||
           (lastStaticConfirmed.at > 0 &&
             now - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS &&
+            !quickSteady &&
             (lastStaticConfirmed.label === 'I' ||
               lastStaticConfirmed.label === 'D' ||
               lastStaticConfirmed.label === 'N' ||
-              lastStaticConfirmed.label === 'M')) ||
-          recentStaticHistory.some(
-            (h) =>
-              h &&
-              ((now - h.at <= 700 && (h.top1 === 'I' || h.top1 === 'D')) ||
-                (now - h.at <= 800 && (h.top1 === 'N' || h.top1 === 'M')))
-          )
+              lastStaticConfirmed.label === 'M'))
         );
         if (wideArmMotion && !tracingDynamicLetter) lastLetterConfirmedAt = 0;
         const recentSpell = lastLetterConfirmedAt > 0 && now - lastLetterConfirmedAt <= SPELL_SESSION_HOLD_MS;
-        const steadySingleHand = bio.activity === 'estatico' || quickSteady || Boolean(spellCandidate.label) || tracingDynamicLetter;
-        spellingSessionActive = (!wideArmMotion || tracingDynamicLetter) && (recentSpell || steadySingleHand);
+        const stableSpellCandidate = Boolean(
+          spellCandidate.label &&
+          spellCandidate.since > 0 &&
+          now - spellCandidate.since >= SPELL_CANDIDATE_PAUSE_WORDS_MS &&
+          (bio.activity === 'estatico' || quickSteady)
+        );
+        spellingSessionActive = Boolean(
+          tracingDynamicLetter ||
+          (!wideArmMotion && (recentSpell || stableSpellCandidate))
+        );
         if (spellingSessionActive && dynCandidate.streak > 0) {
           resetDynamicCandidate();
         }
@@ -2656,14 +2793,13 @@
 
       if (handEntries.length === 1 && singleHandCtx && dynCandidate.streak === 0 && (activeTf.alphabet || activeTf.trajectory)) {
         const { primaryHand, rawMpSide, worldFor90, pts3d, curPostures } = singleHandCtx;
-        const raw90 = extractHand90Features(worldFor90, rawMpSide);
-        const palmNormal3d = [raw90[78], raw90[79], raw90[80]];
         if (activeTf.trajectory) {
-          pushTrajectoryFrame(primaryHand, rawMpSide, aspect, palmNormal3d, now, worldFor90);
+          const normalObj = pts3d ? computePalmNormalUnit(pts3d) : { x: 0, y: 0, z: 1 };
+          pushTrajectoryFrame(primaryHand, rawMpSide, aspect, [normalObj.x, normalObj.y, normalObj.z], now, worldFor90);
           evaluateTrajectoryGru(rawMpSide, aspect, curPostures, now);
         }
         if (activeTf.alphabet) {
-          evaluateAlphabetTf(raw90, pts3d, quickSteady, now, singleHandCtx, aspect);
+          evaluateStaticAlphabetTf(pts3d, quickSteady, now, singleHandCtx, aspect);
         }
       }
     }

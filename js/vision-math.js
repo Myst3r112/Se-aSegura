@@ -7,6 +7,7 @@
 
   const HAND_EMA_ALPHA = 0.65;
   const POSE_EMA_ALPHA = 0.45;
+  const HAND_FEATURES_16 = 16;
   const HAND_FEATURES_90 = 90;
   const TRAJ_SEQ_LEN = 16;
   const TRAJ_NUM_FEATURES = 12;
@@ -986,6 +987,25 @@
     return { x: nx / norm, y: ny / norm, z: nz / norm };
   }
 
+  function extractHand16Angles(worldLandmarks, handedness = 'Right') {
+    const out = new Float32Array(HAND_FEATURES_16);
+    const pts = canonicalizeHand3D(worldLandmarks, handedness);
+    if (!pts) return out;
+
+    for (let i = 0; i < ALPHABET_JOINT_TRIPLETS.length; i += 1) {
+      const [a, b, c] = ALPHABET_JOINT_TRIPLETS[i];
+      out[i] = angleDeg(pts[a], pts[b], pts[c]) / 180;
+    }
+
+    const palmLen = dist3(pts[9], pts[0]) || 1e-6;
+    out[15] = Math.acos(clamp(-(pts[9].y - pts[0].y) / palmLen, -1, 1)) / Math.PI;
+
+    for (let k = 0; k < out.length; k += 1) {
+      if (!Number.isFinite(out[k])) out[k] = 0;
+    }
+    return out;
+  }
+
   function extractHand90Features(worldLandmarks, handedness = 'Right') {
     const out = new Float32Array(HAND_FEATURES_90);
     const pts = canonicalizeHand3D(worldLandmarks, handedness);
@@ -1178,6 +1198,7 @@
         enieFoldedPosture: false,
         lspUHornsPosture: false,
         yThumbPinkyPosture: false,
+        straightExtendedCount: 0,
         middleToRingDist: 0,
         middleBelowRingY: 0,
         twoFingerSpan: 0,
@@ -1198,6 +1219,13 @@
 
     const indexExtendedStraight = idxAng >= 142 && dist3(pts[8], pts[0]) > dist3(pts[6], pts[0]) * 1.14;
     const middleExtendedStraight = midAng >= 142 && dist3(pts[12], pts[0]) > dist3(pts[10], pts[0]) * 1.14;
+    const ringExtendedStraight = ringAng >= 142 && dist3(pts[16], pts[0]) > dist3(pts[14], pts[0]) * 1.14;
+    const pinkyExtendedStraight = pinkyAng >= 142 && dist3(pts[20], pts[0]) > dist3(pts[18], pts[0]) * 1.14;
+    const straightExtendedCount =
+      (indexExtendedStraight ? 1 : 0) +
+      (middleExtendedStraight ? 1 : 0) +
+      (ringExtendedStraight ? 1 : 0) +
+      (pinkyExtendedStraight ? 1 : 0);
 
     const ringCurled = ringAng <= 125 && dist3(pts[16], pts[0]) <= dist3(pts[14], pts[0]) * 1.08;
     const pinkyCurled = pinkyAng <= 125 && dist3(pts[20], pts[0]) <= dist3(pts[18], pts[0]) * 1.08;
@@ -1251,7 +1279,8 @@
       !middleExtendedStraight &&
       !ringExt &&
       pts[12].y > pts[8].y + 0.16 &&
-      pts[16].y > pts[20].y + 0.12
+      pts[16].y > pts[20].y + 0.12 &&
+      dist3(pts[4], pts[9]) < 0.92
     );
     const yThumbPinkyPosture = (
       !indexExt &&
@@ -1278,6 +1307,7 @@
       enieFoldedPosture,
       lspUHornsPosture,
       yThumbPinkyPosture,
+      straightExtendedCount,
       middleToRingDist,
       middleBelowRingY,
       twoFingerSpan,
@@ -1288,6 +1318,32 @@
 
   function middleCurledCheck(midAng, pts) {
     return midAng <= 125 && dist3(pts[12], pts[0]) <= dist3(pts[10], pts[0]) * 1.08;
+  }
+
+  function isStaticCandidateCoherent(label, geom) {
+    if (!label) return false;
+    if (label === 'U') return Boolean(geom.lspUHornsPosture);
+    if (label === 'A' || label === 'E' || label === 'O') {
+      return (geom.straightExtendedCount || 0) < 2;
+    }
+    if (label === 'I') {
+      return Boolean(geom.pinkyExt && !geom.indexExt && !geom.middleExt);
+    }
+    return true;
+  }
+
+  function pickNextCoherentCandidate(topCandidates, geom, minScore = 0.28) {
+    for (let i = 1; i < topCandidates.length; i += 1) {
+      const cand = topCandidates[i];
+      if (cand && cand.label && cand.score >= minScore && isStaticCandidateCoherent(cand.label, geom)) {
+        return {
+          label: cand.label,
+          score: Math.min(0.99, cand.score),
+          refined: true
+        };
+      }
+    }
+    return null;
   }
 
   function refineStatic3DLabel(topCandidates, pts, postures = null, options = null) {
@@ -1305,6 +1361,7 @@
     const knownLabels = options && Array.isArray(options.knownLabels) ? new Set(options.knownLabels) : null;
     const geometricId = options && options.geometricId ? options.geometricId : null;
 
+    // 1. Prioridad absoluta para la U auténtica de LSP (índice + meñique arriba, pulgar no extendido en palma abierta)
     if (geom.lspUHornsPosture) {
       return {
         label: 'U',
@@ -1313,25 +1370,7 @@
       };
     }
 
-    if (best.label === 'U' && !geom.lspUHornsPosture && !geom.indexExt && geom.pinkyExt) {
-      if (geom.yThumbPinkyPosture && (!knownLabels || !knownLabels.has('Y'))) {
-        return { label: 'Y', score: 0.85, refined: true };
-      }
-      return {
-        label: 'I',
-        score: Math.min(0.99, Math.max(0.78, probMap.I || 0.78)),
-        refined: true
-      };
-    }
-
-    if (geom.yThumbPinkyPosture && (!knownLabels || !knownLabels.has('Y'))) {
-      return {
-        label: 'Y',
-        score: 0.85,
-        refined: best.label !== 'Y'
-      };
-    }
-
+    // 2. Desempate R vs V (índice + medio extendidos arriba, sin promoción ASL a U)
     const pV = probMap.V || 0;
     const pR = probMap.R || 0;
     const sumVR = pV + pR;
@@ -1342,7 +1381,7 @@
       !geom.ringExt &&
       !geom.pinkyExt &&
       !geom.pointingDownTwoFingers &&
-      (sumVR >= 0.55 || vrMissingInModel)
+      (sumVR >= 0.45 || vrMissingInModel || best.label === 'U')
     ) {
       if (geom.latDot <= 0.0) {
         return {
@@ -1351,10 +1390,10 @@
           refined: best.label !== 'R'
         };
       }
-      if (geometricId === 'letra_k' && (!knownLabels || !knownLabels.has('K'))) {
+      if (geometricId === 'letra_k' && (!knownLabels || !knownLabels.has('K') || (probMap.K || 0) >= 0.20)) {
         return {
           label: 'K',
-          score: 0.84,
+          score: Math.min(0.99, Math.max(0.80, probMap.K || 0.80)),
           refined: best.label !== 'K'
         };
       }
@@ -1365,6 +1404,7 @@
       };
     }
 
+    // 3. Protecciones P vs Q orientadas hacia abajo
     const pCluster = ['P', 'K', 'Q', 'H', 'G'];
     const sumPKQHG = pCluster.reduce((acc, lbl) => acc + (probMap[lbl] || 0), 0);
     const pMissingInModel = Boolean(knownLabels && !knownLabels.has('P'));
@@ -1388,6 +1428,49 @@
       };
     }
 
+    // 4. Bloqueo estricto de falsos positivos de 'U' cuando !geom.lspUHornsPosture
+    if (best.label === 'U') {
+      if (!geom.indexExt && geom.pinkyExt && !geom.middleExt && !geom.ringExt) {
+        if (geom.yThumbPinkyPosture) {
+          return {
+            label: 'Y',
+            score: Math.min(0.99, Math.max(0.80, probMap.Y || 0.80)),
+            refined: true
+          };
+        }
+        return {
+          label: 'I',
+          score: Math.min(0.99, Math.max(0.78, probMap.I || 0.78)),
+          refined: true
+        };
+      }
+      return pickNextCoherentCandidate(topCandidates, geom, 0.30);
+    }
+
+    // 5. Desambiguar I vs Y cuando el pulgar está claramente abierto lateralmente
+    if (geom.yThumbPinkyPosture && (best.label === 'I' || (!knownLabels || !knownLabels.has('Y')))) {
+      return {
+        label: 'Y',
+        score: Math.min(0.99, Math.max(0.82, probMap.Y || best.score * 0.92)),
+        refined: best.label !== 'Y'
+      };
+    }
+
+    // 6. Validación de coherencia de vocales cerradas (A, E, O) y vocal I
+    if (!isStaticCandidateCoherent(best.label, geom)) {
+      const nextValid = pickNextCoherentCandidate(topCandidates, geom, 0.30);
+      if (nextValid) return nextValid;
+      if (knownLabels && geometricId && Object.prototype.hasOwnProperty.call(GESTURE_BY_ID, geometricId)) {
+        const geoEntry = GESTURE_BY_ID[geometricId];
+        const geoLetter = geoEntry && geoEntry.kind === 'letter' ? geoEntry.letter : null;
+        if (geoLetter && isStaticCandidateCoherent(geoLetter, geom)) {
+          return { label: geoLetter, score: 0.78, refined: true };
+        }
+      }
+      return null;
+    }
+
+    // 7. Respaldo geométrico cuando falten consonantes en metadata.labels
     if (knownLabels && geometricId && Object.prototype.hasOwnProperty.call(GESTURE_BY_ID, geometricId)) {
       const geoEntry = GESTURE_BY_ID[geometricId];
       const geoLetter = geoEntry && geoEntry.kind === 'letter' ? geoEntry.letter : null;
@@ -1820,6 +1903,7 @@
   window.SenaSeguraVisionMath = Object.freeze({
     HAND_EMA_ALPHA,
     POSE_EMA_ALPHA,
+    HAND_FEATURES_16,
     HAND_FEATURES_90,
     TRAJ_SEQ_LEN,
     TRAJ_NUM_FEATURES,
@@ -1860,6 +1944,7 @@
     smoothLandmarksEMA,
     canonicalizeHand3D,
     computePalmNormalUnit,
+    extractHand16Angles,
     extractHand90Features,
     standardizeFeatures,
     standardizeTrajectorySequence,

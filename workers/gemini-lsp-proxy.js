@@ -1,9 +1,8 @@
 /**
- * Cloudflare Worker Proxy para SeñaSegura · Gemini LSP (gemini-3.8-flash)
- * Plantilla gratuita compatible con GitHub Pages (protege env.GEMINI_API_KEY en el servidor).
+ * Cloudflare Worker Proxy para SeñaSegura · Cascada LSP.
+ * Configuración Cloudflare: Secret: GROQ_API_KEY, AI Binding: AI, Var: ALLOWED_ORIGIN.
  *
  * Variables requeridas en Cloudflare Workers:
- *   - Secret: env.GEMINI_API_KEY
  *   - Var:    env.ALLOWED_ORIGIN  (ej. "https://tu-usuario.github.io" o lista separada por comas)
  *
  * Privacidad (Ley N.° 29733): solo recibe glosas/letras textuales y contexto de ventanilla.
@@ -13,6 +12,9 @@
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const MAX_BODY_BYTES = 16384;
+const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODELS = ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+const CF_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
 
 const LSP_SYSTEM_INSTRUCTION = [
   'Eres el corrector gramatical y dactilológico oficial de SeñaSegura, especializado EXCLUSIVAMENTE en Lengua de Señas Peruana (LSP, Ley N.° 29535) y en español peruano claro, formal y respetuoso para atención presencial en ventanilla (bancos, comisarías, centros de salud y municipalidades).',
@@ -116,6 +118,19 @@ function extractGeminiText(data) {
   return anyText ? anyText.text : '';
 }
 
+function cleanOutput(value) {
+  return String(value || '').replace(/<think>[\s\S]*?<\/think>/gi, ' ')
+    .replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^[«"'“”]+|[»"'“”]+$/g, '').trim().slice(0, 240);
+}
+
+async function fetchWithTimeout(url, options) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try { return await fetch(url, { ...options, signal: controller.signal }); }
+  finally { clearTimeout(timer); }
+}
+
 export default {
   async fetch(request, env) {
     const allowedOrigin = resolveAllowedOrigin(request, env);
@@ -129,7 +144,7 @@ export default {
       return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
     }
 
-    if (!env.GEMINI_API_KEY) {
+    if (!env.GROQ_API_KEY && !env.AI && !env.GEMINI_API_KEY) {
       return jsonResponse({ error: 'Proxy misconfigured' }, 500, corsHeaders);
     }
 
@@ -174,53 +189,36 @@ export default {
       tokens: sanitizeTokens(payload && payload.tokens)
     };
 
-    try {
-      const upstream = await fetch(GEMINI_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': env.GEMINI_API_KEY
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: LSP_SYSTEM_INSTRUCTION }] },
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text:
-                    'Refina la siguiente secuencia detectada en Lengua de Señas Peruana (LSP) usando solo la información presente:\n' +
-                    JSON.stringify(sanitizedInput)
-                }
-              ]
-            }
-          ],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 120
-          }
-        })
-      });
-
-      if (!upstream.ok) {
-        return jsonResponse({ error: 'Upstream Gemini error', status: upstream.status }, 502, corsHeaders);
+    const userPrompt = 'Refina la siguiente secuencia detectada en Lengua de Señas Peruana (LSP) usando solo la información presente:\n' + JSON.stringify(sanitizedInput);
+    const messages = [{ role: 'system', content: LSP_SYSTEM_INSTRUCTION }, { role: 'user', content: userPrompt }];
+    if (env.GROQ_API_KEY) {
+      const keys = String(env.GROQ_API_KEY).split(',').map((key) => key.trim()).filter(Boolean);
+      for (const key of keys) for (const model of GROQ_MODELS) {
+        try {
+          const res = await fetchWithTimeout(GROQ_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ model, temperature: 0.2, max_tokens: 120, messages }) });
+          if (!res.ok) continue;
+          const data = await res.json();
+          const text = cleanOutput(data?.choices?.[0]?.message?.content);
+          if (text) return jsonResponse({ text, provider: 'groq', model }, 200, corsHeaders);
+        } catch (_) { /* continúa con el siguiente modelo/clave/proveedor */ }
       }
-
-      const data = await upstream.json();
-      const text = extractGeminiText(data)
-        .replace(/\s+/g, ' ')
-        .trim()
-        .replace(/^[«"'“”]+|[»"'“”]+$/g, '')
-        .trim()
-        .slice(0, 240);
-
-      if (!text) {
-        return jsonResponse({ text: rawText, model: GEMINI_MODEL }, 200, corsHeaders);
-      }
-
-      return jsonResponse({ text, model: GEMINI_MODEL }, 200, corsHeaders);
-    } catch (_) {
-      return jsonResponse({ error: 'Upstream request failed' }, 502, corsHeaders);
     }
+    if (env.AI) {
+      try {
+        const data = await env.AI.run(CF_MODEL, { messages, temperature: 0.15, max_tokens: 120 });
+        const text = cleanOutput(data?.response || data?.choices?.[0]?.message?.content);
+        if (text) return jsonResponse({ text, provider: 'cloudflare-ai', model: CF_MODEL }, 200, corsHeaders);
+      } catch (_) { /* intenta Gemini opcional */ }
+    }
+    if (env.GEMINI_API_KEY) {
+      try {
+        const upstream = await fetchWithTimeout(GEMINI_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: JSON.stringify({ systemInstruction: { parts: [{ text: LSP_SYSTEM_INSTRUCTION }] }, contents: [{ role: 'user', parts: [{ text: userPrompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 120 } }) });
+        if (upstream.ok) {
+          const text = cleanOutput(extractGeminiText(await upstream.json()));
+          if (text) return jsonResponse({ text, provider: 'gemini', model: GEMINI_MODEL }, 200, corsHeaders);
+        }
+      } catch (_) { /* devuelve error uniforme al agotar proveedores */ }
+    }
+    return jsonResponse({ error: 'All providers failed' }, 502, corsHeaders);
   }
 };

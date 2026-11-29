@@ -12,6 +12,9 @@
   const MAX_OUTPUT_CHARS = 240;
 
   let lastCache = { signature: '', result: null };
+  let consecutiveFailures = 0;
+  let circuitOpenUntil = 0;
+  let lastRemoteAt = 0;
 
   function isValidHttpUrl(value) {
     if (typeof value !== 'string') return false;
@@ -68,6 +71,9 @@
 
   function purgeSession() {
     lastCache = { signature: '', result: null };
+    consecutiveFailures = 0;
+    circuitOpenUntil = 0;
+    lastRemoteAt = 0;
     return getConfig();
   }
 
@@ -112,6 +118,7 @@
     if (!fallback || !cfg.active || window.location.protocol === 'file:' || navigator.onLine === false) {
       return { text: fallback, corrected: false, source: 'local' };
     }
+    if (Date.now() < circuitOpenUntil) return { text: fallback, corrected: false, source: 'local' };
 
     const safeTokens = sanitizeTokens(tokens);
     const cleanSector = String(sector || '').slice(0, 80);
@@ -121,6 +128,11 @@
     if (lastCache.signature === signature && lastCache.result) {
       return { ...lastCache.result };
     }
+
+    const cooldown = 600 - (Date.now() - lastRemoteAt);
+    if (cooldown > 0) await new Promise((resolve) => setTimeout(resolve, cooldown));
+    if (Date.now() < circuitOpenUntil) return { text: fallback, corrected: false, source: 'local' };
+    lastRemoteAt = Date.now();
 
     const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -143,7 +155,9 @@
       });
 
       if (!res.ok) {
-        console.warn('[SeñaSegura · Gemini LSP] Fallback local:', `HTTP ${res.status}`);
+        if (res.status === 429) circuitOpenUntil = Date.now() + 45000;
+        else if (++consecutiveFailures >= 2) circuitOpenUntil = Date.now() + 45000;
+        console.warn('[SeñaSegura · Refinador LSP] Fallback local:', `HTTP ${res.status}`);
         return { text: fallback, corrected: false, source: 'local' };
       }
 
@@ -151,23 +165,26 @@
       const candidateText = json && typeof json.text === 'string' ? json.text : '';
       const cleaned = cleanModelOutput(candidateText);
       if (!cleaned) {
-        console.warn('[SeñaSegura · Gemini LSP] Fallback local:', 'respuesta JSON sin texto válido');
+        if (++consecutiveFailures >= 2) circuitOpenUntil = Date.now() + 45000;
+        console.warn('[SeñaSegura · Refinador LSP] Fallback local:', 'respuesta JSON sin texto válido');
         return { text: fallback, corrected: false, source: 'local' };
       }
 
       const resolved = {
         text: cleaned,
         corrected: cleaned !== fallback,
-        source: DEFAULT_MODEL
+        source: json.model || json.provider || 'lsp-worker'
       };
+      consecutiveFailures = 0;
       lastCache = { signature, result: resolved };
-      console.info('[SeñaSegura · Gemini LSP] Refinado con gemini-3.8-flash');
+      console.info('[SeñaSegura · Refinador LSP]', { provider: json.provider, model: json.model });
       return { ...resolved };
     } catch (err) {
+      if (++consecutiveFailures >= 2) circuitOpenUntil = Date.now() + 45000;
       const reason = err && err.name === 'AbortError'
         ? 'timeout'
         : (err && err.message ? err.message : String(err));
-      console.warn('[SeñaSegura · Gemini LSP] Fallback local:', reason);
+      console.warn('[SeñaSegura · Refinador LSP] Fallback local:', reason);
       return { text: fallback, corrected: false, source: 'local' };
     } finally {
       if (timer !== null) clearTimeout(timer);

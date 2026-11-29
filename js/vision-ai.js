@@ -3108,7 +3108,7 @@
       const tokenAtSend = sessionToken;
       const bridge = window.SenaSegura;
       const ctxInfo = bridge && typeof bridge.getContext === 'function' ? bridge.getContext() : {};
-      sentNote.textContent = 'Refinando oración LSP con Gemini…';
+      sentNote.textContent = 'Refinando oración LSP…';
       sentNote.hidden = false;
 
       try {

@@ -4237,20 +4237,26 @@ html[data-contrast="high"] .app-operate-title {
 .app-operate {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+}
+
+.app-welcome[hidden],
+.app-operate[hidden],
+.app-welcome-actions[hidden] {
+  display: none;
 }
 
 .app-welcome-head {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .app-welcome-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-16);
+  gap: 10px;
 }
 
 .app-operate-top {
@@ -4259,7 +4265,7 @@ html[data-contrast="high"] .app-operate-title {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding-bottom: 12px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -4268,18 +4274,6 @@ html[data-contrast="high"] .app-operate-title {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-}
-
-.btn-change-sector {
-  min-height: 44px;
-  padding: 6px 12px;
-}
-
-.app-channel-switch {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .app-bottom-bar {

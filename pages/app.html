@@ -9,12 +9,12 @@
   <link rel="icon" href="../favicon.ico" type="image/x-icon">
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../css/styles.css?v=28">
-  <script src="../js/qr-iso.js?v=28" defer></script>
-  <script src="../js/main.js?v=28" defer></script>
-  <script src="../js/gemini-lsp.js?v=28" defer></script>
-  <script src="../js/vision-math.js?v=28" defer></script>
-  <script src="../js/vision-ai.js?v=28" defer></script>
+  <link rel="stylesheet" href="../css/styles.css?v=29">
+  <script src="../js/qr-iso.js?v=29" defer></script>
+  <script src="../js/main.js?v=29" defer></script>
+  <script src="../js/gemini-lsp.js?v=29" defer></script>
+  <script src="../js/vision-math.js?v=29" defer></script>
+  <script src="../js/vision-ai.js?v=29" defer></script>
 </head>
 <body id="inicio" class="app-page">
   <a class="skip-link" href="#app-main">Saltar al contenido principal</a>
@@ -61,7 +61,7 @@
 
   <main id="app-main" class="app-main">
     <div class="app-shell">
-      <!-- VISTA VENTANILLA: bienvenida (P1) → atención operativa (P2–P6) -->
+      <!-- VISTA VENTANILLA: selector de canal y modalidad operativa unificados -->
       <div class="sim-workspace app-workspace" id="sim-view-ventanilla">
         <section class="app-welcome" id="app-welcome" aria-labelledby="app-welcome-title" tabindex="-1">
           <div class="app-welcome-head">
@@ -115,7 +115,7 @@
             </div>
           </div>
 
-          <div class="app-welcome-actions">
+          <div class="app-welcome-actions" id="app-lsp-actions">
             <button type="button" class="btn btn-primary" id="btn-one-tap-start">
               <img src="../assets/icons/arrow-white.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
               <span id="btn-one-tap-label">Iniciar Atención</span>
@@ -127,22 +127,13 @@
           </div>
         </section>
 
-        <section class="app-operate" id="app-operate" hidden aria-labelledby="app-operate-title" tabindex="-1">
+        <section class="app-operate" id="app-operate" aria-labelledby="app-operate-title" tabindex="-1">
           <div class="app-operate-top">
             <div class="app-operate-nav">
-              <button type="button" class="btn-soft btn-change-sector" id="btn-change-sector">
-                ← Cambiar sede
-              </button>
               <div>
-                <h1 id="app-operate-title" class="app-operate-title">Atención en curso · Modo Ventanilla</h1>
+                <h2 id="app-operate-title" class="app-operate-title">Atención · Modo Ventanilla</h2>
                 <p class="sim-session-meta" id="sim-session-meta" aria-live="polite">Sin login · Sesión lista para iniciar</p>
               </div>
-            </div>
-            <div class="pref-group app-channel-switch" role="group" aria-label="Cambiar canal de comunicación">
-              <span class="pref-label">Canal</span>
-              <button type="button" class="pref-chip is-active" data-channel="lsp" aria-pressed="true">Intérprete LSP</button>
-              <button type="button" class="pref-chip" data-channel="camara" aria-pressed="false" aria-controls="vision-panel">Cámara IA (Gestos)</button>
-              <button type="button" class="pref-chip" data-channel="texto" aria-pressed="false" aria-controls="sim-textmode-card">Texto / Lectura</button>
             </div>
           </div>
 

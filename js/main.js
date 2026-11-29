@@ -652,9 +652,9 @@
     const viewConsola = $('sim-view-consola');
     const btnConsoleBack = $('btn-console-back');
     const btnAppConsole = $('btn-app-console');
-    const btnChangeSector = $('btn-change-sector');
     const appWelcome = $('app-welcome');
     const appOperate = $('app-operate');
+    const appLspActions = $('app-lsp-actions');
     const btnWelcomeEmergency = $('btn-welcome-emergency');
 
     const stepsGuide = $('sim-steps-guide');
@@ -854,7 +854,13 @@
     }
 
     function enterOperateScreen({ focusTarget = true } = {}) {
-      if (appWelcome) appWelcome.hidden = true;
+      const unifiedVentanilla = appWelcome && appOperate;
+      if (unifiedVentanilla) {
+        appWelcome.hidden = false;
+        appOperate.hidden = false;
+      } else if (appWelcome) {
+        appWelcome.hidden = true;
+      }
       if (appOperate) {
         appOperate.hidden = false;
         if (focusTarget) appOperate.focus({ preventScroll: true });
@@ -862,7 +868,7 @@
     }
 
     function enterWelcomeScreen() {
-      if (appOperate) appOperate.hidden = true;
+      if (appOperate && !(appWelcome && appOperate)) appOperate.hidden = true;
       if (appWelcome) appWelcome.hidden = false;
     }
 
@@ -1095,12 +1101,15 @@
     }
 
     function syncChannelContextUI() {
-      const isCamera = state.channel === 'camara' && !state.emergencyActive;
+      const isCamera = state.channel === 'camara';
+      const isLsp = state.channel === 'lsp';
       if (simMainGrid) {
         simMainGrid.setAttribute('data-active-channel', state.channel);
         if (!isCamera) simMainGrid.classList.remove('is-vision-expanded');
       }
-      if (simSectorRow) simSectorRow.hidden = isCamera || state.emergencyActive;
+      if (simSectorRow) simSectorRow.hidden = isCamera || (isLsp && state.emergencyActive);
+      if (appLspActions) appLspActions.hidden = !isLsp;
+      if (emergencyPanel && isCamera && state.emergencyActive) emergencyPanel.hidden = true;
       if (sensitiveCard) {
         sensitiveCard.hidden = isCamera;
         if (isCamera) closeCitizenDniForm(false);
@@ -1109,8 +1118,6 @@
       if (quickTemplatesBox) quickTemplatesBox.hidden = isCamera;
       if (consoleDataBox) consoleDataBox.hidden = isCamera;
       if (consoleStaffEditWrap) consoleStaffEditWrap.hidden = isCamera;
-      if (btnChangeSector) btnChangeSector.textContent = isCamera ? '← Volver al inicio' : '← Cambiar sede';
-
       const config = SIM_SECTORS[state.sector] || SIM_SECTORS.Banco;
       const sectorSubtitle = isCamera ? 'Atención general · Comunicación libre LSP' : config.subtitle;
       if (chatSectorLabel) chatSectorLabel.textContent = sectorSubtitle;
@@ -1281,6 +1288,7 @@
     function setChannel(ch) {
       if (!CHANNEL_INFO[ch]) return;
       const previous = state.channel;
+      if (ch !== 'lsp' && state.emergencyActive) deactivateEmergency();
       if (ch !== 'lsp' && state.connecting) cancelConnecting();
       state.channel = ch;
 
@@ -1524,28 +1532,6 @@
       }
       if (btnConsoleBack) {
         btnConsoleBack.addEventListener('click', () => switchSimulatorView('ventanilla'));
-      }
-
-      if (btnChangeSector) {
-        btnChangeSector.addEventListener('click', () => {
-          chatEpoch += 1;
-          clearAllSessionTimers();
-          if (state.connecting) cancelConnecting();
-          state.sessionActive = false;
-          if (state.emergencyActive || state.criticalAlertActive) deactivateEmergency();
-          closeSensitiveEditForm(false);
-          switchSimulatorView('ventanilla');
-          document.dispatchEvent(new CustomEvent('senasegura:purge'));
-          updateOneTapButton();
-          updateLiveBadge();
-          updateStepsGuide();
-          updateSessionMeta();
-          enterWelcomeScreen();
-          const activeSectorBtn = appWelcome
-            ? appWelcome.querySelector('.pref-chip[data-sim-sector].is-active') || btnOneTap
-            : btnOneTap;
-          if (activeSectorBtn) activeSectorBtn.focus();
-        });
       }
 
       if (btnOneTap) {

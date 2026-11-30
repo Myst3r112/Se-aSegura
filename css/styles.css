@@ -3635,6 +3635,71 @@ html[data-contrast="high"] .vision-ai-ready[data-ready="ready"] {
   gap: 6px;
 }
 
+.vision-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px;
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-8);
+  background-color: var(--color-surface);
+}
+
+.vision-mode-switch button {
+  min-width: 44px;
+  min-height: 36px;
+  padding: 4px 9px;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.vision-mode-switch button.is-active,
+.vision-mode-switch button[aria-pressed="true"] {
+  background-color: var(--color-primary);
+  color: #FFFFFF;
+}
+
+.vision-mode-switch button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+html[data-contrast="high"] .vision-mode-switch {
+  border-color: var(--color-border);
+  background-color: var(--color-bg);
+}
+
+html[data-contrast="high"] .vision-mode-switch button {
+  color: var(--color-text);
+}
+
+html[data-contrast="high"] .vision-mode-switch button.is-active,
+html[data-contrast="high"] .vision-mode-switch button[aria-pressed="true"] {
+  border-color: var(--color-focus);
+  background-color: var(--color-focus);
+  color: #121820;
+}
+
+@media (max-width: 480px) {
+  .vision-mode-switch {
+    flex: 1 1 100%;
+  }
+
+  .vision-mode-switch button {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+  }
+}
+
 .vision-toggle-btn {
   min-height: 36px;
   padding: 4px 10px;

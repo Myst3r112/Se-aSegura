@@ -9,12 +9,12 @@
   <link rel="icon" href="../favicon.ico" type="image/x-icon">
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../css/styles.css?v=29">
-  <script src="../js/qr-iso.js?v=29" defer></script>
-  <script src="../js/main.js?v=29" defer></script>
-  <script src="../js/gemini-lsp.js?v=29" defer></script>
-  <script src="../js/vision-math.js?v=29" defer></script>
-  <script src="../js/vision-ai.js?v=29" defer></script>
+  <link rel="stylesheet" href="../css/styles.css?v=30">
+  <script src="../js/qr-iso.js?v=30" defer></script>
+  <script src="../js/main.js?v=30" defer></script>
+  <script src="../js/gemini-lsp.js?v=30" defer></script>
+  <script src="../js/vision-math.js?v=30" defer></script>
+  <script src="../js/vision-ai.js?v=30" defer></script>
 </head>
 <body id="inicio" class="app-page">
   <a class="skip-link" href="#app-main">Saltar al contenido principal</a>
@@ -226,6 +226,11 @@
                     </div>
 
                     <div class="vision-status-group">
+                      <div class="vision-mode-switch" role="group" aria-label="Modo de reconocimiento LSP">
+                        <button type="button" id="btn-vmode-alfabeto" data-vmode="alfabeto" aria-pressed="false">Abecedario</button>
+                        <button type="button" id="btn-vmode-mixto" data-vmode="mixto" class="is-active" aria-pressed="true">Mixto</button>
+                        <button type="button" id="btn-vmode-palabras" data-vmode="palabras" aria-pressed="false">Palabras</button>
+                      </div>
                       <div class="vision-view-toggles" role="group" aria-label="Opciones visuales de cámara">
                         <button type="button" class="vision-toggle-btn is-active" id="btn-vision-overlay" aria-pressed="true">Ver enfoque IA</button>
                         <button type="button" class="vision-toggle-btn is-active" id="btn-vision-mirror" aria-pressed="true">Espejo</button>

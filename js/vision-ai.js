@@ -49,6 +49,7 @@
     humanizeGloss,
     assignAnatomicalHands,
     extractDynamicFrameFeatures,
+    computeDynamicSequenceMotion,
     smoothLandmarksEMA,
     canonicalizeHand3D,
     computePalmNormalUnit,
@@ -90,6 +91,7 @@
   const CONFIRM_INDEX_MS = 520;
   const CONFIRM_SPELL_MS = 330;
   const COOLDOWN_MS = 900;
+  const DYNAMIC_REPEAT_COOLDOWN_MS = 1600;
   const SPELL_COOLDOWN_MS = 450;
   const SAME_LETTER_COOLDOWN_MS = 1350;
   const GRACE_MS = 180;
@@ -116,14 +118,14 @@
   const STATIC_SPACE_LABEL = 'ESPACIO';
   const SPELL_SESSION_HOLD_MS = 1800;
   const SPELL_CANDIDATE_PAUSE_WORDS_MS = 180;
-  const DYNAMIC_MAX_THRESHOLD = 0.58;
-  const DYNAMIC_SECOND_MARGIN = 0.14;
+  const DYNAMIC_MAX_THRESHOLD = 0.74;
+  const DYNAMIC_SECOND_MARGIN = 0.22;
   const MAX_TRAIL_POINTS = 14;
   const HUD_TOP2_THROTTLE_MS = 140;
   const MIN_FRAME_INTERVAL_MS = 16;
   const AUX_DETECT_STRIDE = 3;
   const MOTION_WINDOW = 24;
-  const DYNAMIC_STREAK_REQUIRED = 2;
+  const DYNAMIC_STREAK_REQUIRED = 3;
   const AUTO_SEND_PAUSE_MS = 3200;
   const AUTO_POLISH_DEBOUNCE_MS = 800;
   const LOAD_TIMEOUT_MS = 30000;
@@ -658,6 +660,7 @@
     const btnOverlay = $('btn-vision-overlay');
     const btnMirror = $('btn-vision-mirror');
     const btnExpand = $('btn-vision-expand');
+    const visionModeBtns = document.querySelectorAll('.vision-mode-switch [data-vmode]');
     const simMainGrid = $('sim-main-grid');
     const hudEl = $('vision-hud');
     const hudFramingEl = $('vision-hud-framing');
@@ -693,6 +696,8 @@
       window.matchMedia('(max-width: 767px)').matches || (navigator.hardwareConcurrency || 4) <= 2;
 
     let mode = 'idle'; // idle | loading | live
+    let visionSubMode = 'mixto';
+    let visionSubModeEpoch = 0;
     let sessionToken = 0;
     let stream = null;
     let visionEngine = null;
@@ -732,6 +737,7 @@
     let polishedSentenceText = '';
     let polishedTokensSignature = '';
     let dynamicEvalCounter = 0;
+    let dynamicMotionEpoch = 0;
     let isDynamicInferring = false;
     let isAlphabetInferring = false;
     let isTrajectoryInferring = false;
@@ -1806,10 +1812,11 @@
 
     /* ---------- Inferencia TensorFlow.js (Palabras Core LSP + Micro-GRU + Alfabeto 16D/90D) ---------- */
     function evaluateDynamicWordsTf(results, now, handCount, bio, options = {}) {
+      if (visionSubMode === 'alfabeto') return;
       const dynEntry = tfModels && tfModels.dynamic;
       if (!dynEntry || !dynEntry.model || !window.tf) return;
 
-      const { pauseWordDispatch = false } = options;
+      const { pauseWordDispatch = false, quickSteady = false } = options;
       const meta = dynEntry.metadata || {};
       const seqLen = meta.sequenceLength || DYNAMIC_SEQ_LEN;
       const numFeat = meta.numFeatures || DYNAMIC_NUM_FEATURES;
@@ -1827,6 +1834,13 @@
       dynamicSeqBuffer.push(vec);
 
       if (pauseWordDispatch) {
+        dynamicMotionEpoch += 1;
+        resetDynamicCandidate();
+        return;
+      }
+
+      if (handCount === 1 && (quickSteady || bio.activity === 'estatico')) {
+        dynamicMotionEpoch += 1;
         resetDynamicCandidate();
         return;
       }
@@ -1841,12 +1855,20 @@
         return;
       }
 
+      if (computeDynamicSequenceMotion(dynamicSeqBuffer) < 0.16) {
+        dynamicMotionEpoch += 1;
+        resetDynamicCandidate();
+        return;
+      }
+
       if (isDynamicInferring) return;
       dynamicEvalCounter += 1;
       const evalStride = dynCandidate.streak > 0 ? 1 : 2;
       if (dynamicEvalCounter % evalStride !== 0) return;
 
       const tokenAtCall = sessionToken;
+      const subModeAtCall = visionSubModeEpoch;
+      const motionEpochAtCall = dynamicMotionEpoch;
       isDynamicInferring = true;
 
       const total = seqLen * numFeat;
@@ -1878,7 +1900,10 @@
       outTensor
         .data()
         .then((probs) => {
-          if (tokenAtCall !== sessionToken || !running) return;
+          if (
+            tokenAtCall !== sessionToken || subModeAtCall !== visionSubModeEpoch ||
+            motionEpochAtCall !== dynamicMotionEpoch || !running
+          ) return;
           const evalNow = performance.now();
 
           let rawBestIdx = -1;
@@ -1959,7 +1984,7 @@
           if (dynCandidate.streak >= DYNAMIC_STREAK_REQUIRED) {
             const tokenId = `dyn:${gloss}`;
             const last = lastAddedAt[tokenId];
-            if (typeof last !== 'number' || evalNow - last >= COOLDOWN_MS) {
+            if (typeof last !== 'number' || evalNow - last >= DYNAMIC_REPEAT_COOLDOWN_MS) {
               lastAddedAt[tokenId] = evalNow;
               const confirmedToken = { id: tokenId, kind: 'word', text: word, phrase: word, label: word };
               lastConfirmed = confirmedToken;
@@ -1977,7 +2002,7 @@
               sentNote.hidden = false;
               scheduleAutoPolish('word');
             }
-            dynamicSeqBuffer.splice(0, 12);
+            dynamicSeqBuffer.length = 0;
             resetDynamicCandidate();
             resetSpellCandidate();
             resetTrajectory();
@@ -2234,7 +2259,7 @@
           );
       const eniePostureOk = foldedNMPosture && compatibleEnieHistory && !activeIncompatible;
       const enieGruStrong = pEnie >= ENIE_GRU_MIN_CONF && motion.spanX >= 0.18 * lastPalmNow;
-      const enieHybridConsensus = motion.enieMotionOk && pEnie >= 0.32;
+      const enieHybridConsensus = motion.enieMotionOk && pEnie >= 0.52 && motion.spanX >= 0.28 * lastPalmNow && motion.reversals >= 3;
 
       if (eniePostureOk && pStatic < 0.75 && (enieGruStrong || enieHybridConsensus)) {
         const enieScore = Math.min(0.99, Math.max(pEnie, enieGruStrong ? ENIE_GRU_MIN_CONF : 0.72));
@@ -2405,6 +2430,7 @@
       const features = standardizeFeatures(rawFeatures, meta.scalerMean, meta.scalerStd);
       const tokenAtCall = sessionToken;
       const epochAtCall = trajEpoch;
+      const subModeAtCall = visionSubModeEpoch;
       const ptsSnapshot = Array.isArray(pts) ? pts.map((p) => ({ x: p.x, y: p.y, z: p.z })) : null;
       const posturesSnapshot = detectCanonicalHandPostures(ptsSnapshot);
       const geometricId = classifyHand(
@@ -2439,7 +2465,10 @@
       outTensor
         .data()
         .then((probs) => {
-          if (tokenAtCall !== sessionToken || epochAtCall !== trajEpoch || !running || dynCandidate.streak > 0) return;
+          if (
+            tokenAtCall !== sessionToken || epochAtCall !== trajEpoch || subModeAtCall !== visionSubModeEpoch || !running ||
+            (dynCandidate.streak > 0 && visionSubMode !== 'alfabeto' && !steadyAtCall)
+          ) return;
           const evalNow = performance.now();
 
           const ranked = [];
@@ -2450,7 +2479,8 @@
           const top3 = ranked.slice(0, 3);
           const refined = refineStatic3DLabel(top3, ptsSnapshot, posturesSnapshot, {
             knownLabels: labels,
-            geometricId
+            geometricId,
+            featureMode: meta.featureMode
           });
 
           const rawLabel = ptsSnapshot ? (refined ? refined.label : '') : (top3[0] ? top3[0].label : '');
@@ -2761,8 +2791,10 @@
           now - spellCandidate.since >= SPELL_CANDIDATE_PAUSE_WORDS_MS &&
           (bio.activity === 'estatico' || quickSteady)
         );
+        const staticPriorityNow = visionSubMode === 'mixto' && quickSteady && !wideArmMotion;
         spellingSessionActive = Boolean(
           tracingDynamicLetter ||
+          staticPriorityNow ||
           (!wideArmMotion && (recentSpell || stableSpellCandidate))
         );
         if (spellingSessionActive && dynCandidate.streak > 0) {
@@ -2788,10 +2820,11 @@
       };
 
       evaluateDynamicWordsTf(smoothedResults, now, handEntries.length, bio, {
-        pauseWordDispatch: spellingSessionActive
+        pauseWordDispatch: spellingSessionActive,
+        quickSteady
       });
 
-      if (handEntries.length === 1 && singleHandCtx && dynCandidate.streak === 0 && (activeTf.alphabet || activeTf.trajectory)) {
+      if (visionSubMode !== 'palabras' && handEntries.length === 1 && singleHandCtx && dynCandidate.streak === 0 && (activeTf.alphabet || activeTf.trajectory)) {
         const { primaryHand, rawMpSide, worldFor90, pts3d, curPostures } = singleHandCtx;
         if (activeTf.trajectory) {
           const normalObj = pts3d ? computePalmNormalUnit(pts3d) : { x: 0, y: 0, z: 1 };
@@ -3228,6 +3261,25 @@
       if (btnSpace) btnSpace.addEventListener('click', insertSpace);
       btnUndo.addEventListener('click', undoLast);
       if (btnClear) btnClear.addEventListener('click', clearAllOutput);
+
+      visionModeBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextMode = btn.dataset.vmode;
+          if (!['alfabeto', 'mixto', 'palabras'].includes(nextMode) || nextMode === visionSubMode) return;
+          visionSubMode = nextMode;
+          visionSubModeEpoch += 1;
+          visionModeBtns.forEach((modeBtn) => {
+            const active = modeBtn === btn;
+            modeBtn.classList.toggle('is-active', active);
+            modeBtn.setAttribute('aria-pressed', String(active));
+          });
+          dynamicSeqBuffer.length = 0;
+          dynamicMotionEpoch += 1;
+          resetDynamicCandidate();
+          resetSpellCandidate();
+          resetTrajectory();
+        });
+      });
 
       if (btnOverlay) {
         btnOverlay.addEventListener('click', () => {

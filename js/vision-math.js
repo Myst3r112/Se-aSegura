@@ -913,6 +913,47 @@
     return out;
   }
 
+  function computeDynamicSequenceMotion(seqBuffer) {
+    if (!Array.isArray(seqBuffer) || seqBuffer.length < 6) return 0;
+    const hands = [{ base: 21, wrist: 84 }, { base: 90, wrist: 153 }];
+    const tipOffsets = [4, 8, 12, 16, 20];
+    let accumulated = 0;
+    let transitions = 0;
+
+    for (let frame = 1; frame < seqBuffer.length; frame += 1) {
+      const prev = seqBuffer[frame - 1];
+      const next = seqBuffer[frame];
+      if (!prev || !next) continue;
+      hands.forEach(({ base, wrist }) => {
+        const prevPalm = Math.hypot(prev[base + 66] || 0, prev[base + 67] || 0, prev[base + 68] || 0);
+        const nextPalm = Math.hypot(next[base + 66] || 0, next[base + 67] || 0, next[base + 68] || 0);
+        if (prevPalm < 0.5 || nextPalm < 0.5) return;
+        const points = [{ x: wrist, y: wrist + 1, z: wrist + 2, local: false }];
+        tipOffsets.forEach((tip) => {
+          const index = base + tip * 3;
+          points.push({ x: index, y: index + 1, z: index + 2, local: true });
+        });
+        points.forEach(({ x, y, z, local }) => {
+          const nextOffsetX = local ? next[wrist] || 0 : 0;
+          const nextOffsetY = local ? next[wrist + 1] || 0 : 0;
+          const nextOffsetZ = local ? next[wrist + 2] || 0 : 0;
+          const prevOffsetX = local ? prev[wrist] || 0 : 0;
+          const prevOffsetY = local ? prev[wrist + 1] || 0 : 0;
+          const prevOffsetZ = local ? prev[wrist + 2] || 0 : 0;
+          accumulated += Math.hypot(
+            ((next[x] || 0) + nextOffsetX) - ((prev[x] || 0) + prevOffsetX),
+            ((next[y] || 0) + nextOffsetY) - ((prev[y] || 0) + prevOffsetY),
+            ((next[z] || 0) + nextOffsetZ) - ((prev[z] || 0) + prevOffsetZ)
+          );
+          transitions += 1;
+        });
+      });
+    }
+    if (!transitions) return 0;
+    const motion = accumulated / transitions;
+    return motion < 0.01 ? 0 : motion;
+  }
+
   function smoothLandmarksEMA(prevPts, nextPts, alpha = HAND_EMA_ALPHA, jumpResetDist = 0.35) {
     if (!Array.isArray(nextPts) || nextPts.length === 0) return null;
     const clonePts = (pts) =>
@@ -997,8 +1038,11 @@
       out[i] = angleDeg(pts[a], pts[b], pts[c]) / 180;
     }
 
-    const palmLen = dist3(pts[9], pts[0]) || 1e-6;
-    out[15] = Math.acos(clamp(-(pts[9].y - pts[0].y) / palmLen, -1, 1)) / Math.PI;
+    const dx = pts[9].x - pts[0].x;
+    const dy = pts[0].y - pts[9].y;
+    let angRad = Math.atan2(dy, dx);
+    if (angRad < 0) angRad += Math.PI;
+    out[15] = clamp(angRad / Math.PI, 0, 1);
 
     for (let k = 0; k < out.length; k += 1) {
       if (!Number.isFinite(out[k])) out[k] = 0;
@@ -1320,22 +1364,30 @@
     return midAng <= 125 && dist3(pts[12], pts[0]) <= dist3(pts[10], pts[0]) * 1.08;
   }
 
-  function isStaticCandidateCoherent(label, geom) {
+  function isStaticCandidateCoherent(label, geom, pts = null) {
     if (!label) return false;
-    if (label === 'U') return Boolean(geom.lspUHornsPosture);
-    if (label === 'A' || label === 'E' || label === 'O') {
-      return (geom.straightExtendedCount || 0) < 2;
+    if (['A', 'E', 'M', 'N', 'O', 'S', 'T'].includes(label)) {
+      return (geom.straightExtendedCount || 0) < 2 && !(geom.indexExt && geom.middleExt);
     }
-    if (label === 'I') {
-      return Boolean(geom.pinkyExt && !geom.indexExt && !geom.middleExt);
+    if (label === 'B') return Boolean(geom.indexExt && geom.middleExt && geom.ringExt && geom.pinkyExt);
+    if (label === 'W') return Boolean(geom.indexExt && geom.middleExt && geom.ringExt && !geom.pinkyExt);
+    if (label === 'F') return Boolean(!geom.indexExt && geom.middleExt && geom.ringExt && geom.pinkyExt);
+    if (label === 'L' || label === 'D') return Boolean(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt);
+    if (label === 'V' || label === 'R' || label === 'K') return Boolean(geom.indexExt && geom.middleExt && !geom.ringExt && !geom.pinkyExt);
+    if (label === 'U') return Boolean(geom.lspUHornsPosture);
+    if (label === 'I' || label === 'Y') return Boolean(geom.pinkyExt && !geom.indexExt && !geom.middleExt && !geom.ringExt);
+    if (label === 'P') return Boolean(geom.pointingDownTwoFingers);
+    if (label === 'Q') return Boolean(geom.pointingDownIndexThumb);
+    if (label === 'G' || label === 'H') {
+      return Boolean(pts && pts[8] && pts[5] && Math.abs(pts[8].x - pts[5].x) > Math.abs(pts[8].y - pts[5].y) * 0.85);
     }
     return true;
   }
 
-  function pickNextCoherentCandidate(topCandidates, geom, minScore = 0.28) {
-    for (let i = 1; i < topCandidates.length; i += 1) {
+  function pickNextCoherentCandidate(topCandidates, geom, pts, minScore = 0.28) {
+    for (let i = 0; i < topCandidates.length; i += 1) {
       const cand = topCandidates[i];
-      if (cand && cand.label && cand.score >= minScore && isStaticCandidateCoherent(cand.label, geom)) {
+      if (cand && cand.label && cand.score >= minScore && isStaticCandidateCoherent(cand.label, geom, pts)) {
         return {
           label: cand.label,
           score: Math.min(0.99, cand.score),
@@ -1360,6 +1412,24 @@
     const best = topCandidates[0];
     const knownLabels = options && Array.isArray(options.knownLabels) ? new Set(options.knownLabels) : null;
     const geometricId = options && options.geometricId ? options.geometricId : null;
+    const featureMode = options && options.featureMode;
+    const geoEntry = geometricId && GESTURE_BY_ID[geometricId];
+    const geoLetter = geoEntry && geoEntry.kind === 'letter' ? geoEntry.letter : null;
+
+    if (featureMode === 'angles_16d') {
+      const priorityGeometry = new Set(['letra_b', 'letra_f', 'letra_l', 'letra_w', 'letra_u', 'letra_y', 'letra_i', 'letra_d', 'letra_v', 'letra_r', 'letra_k']);
+      if (priorityGeometry.has(geometricId) && best.score < 0.88 && isStaticCandidateCoherent(geoLetter, geom, pts)) {
+        return { label: geoLetter, score: 0.80, refined: best.label !== geoLetter };
+      }
+      if (!isStaticCandidateCoherent(best.label, geom, pts)) {
+        const nextValid = pickNextCoherentCandidate(topCandidates, geom, pts, 0.18);
+        if (nextValid) return nextValid;
+        if (geoLetter && /^[A-Y]$/.test(geoLetter) && isStaticCandidateCoherent(geoLetter, geom, pts)) {
+          return { label: geoLetter, score: 0.80, refined: true };
+        }
+        return null;
+      }
+    }
 
     // 1. Prioridad absoluta para la U auténtica de LSP (índice + meñique arriba, pulgar no extendido en palma abierta)
     if (geom.lspUHornsPosture) {
@@ -1444,7 +1514,7 @@
           refined: true
         };
       }
-      return pickNextCoherentCandidate(topCandidates, geom, 0.30);
+      return pickNextCoherentCandidate(topCandidates, geom, pts, 0.30);
     }
 
     // 5. Desambiguar I vs Y cuando el pulgar está claramente abierto lateralmente
@@ -1457,13 +1527,13 @@
     }
 
     // 6. Validación de coherencia de vocales cerradas (A, E, O) y vocal I
-    if (!isStaticCandidateCoherent(best.label, geom)) {
-      const nextValid = pickNextCoherentCandidate(topCandidates, geom, 0.30);
+    if (!isStaticCandidateCoherent(best.label, geom, pts)) {
+      const nextValid = pickNextCoherentCandidate(topCandidates, geom, pts, 0.30);
       if (nextValid) return nextValid;
       if (knownLabels && geometricId && Object.prototype.hasOwnProperty.call(GESTURE_BY_ID, geometricId)) {
         const geoEntry = GESTURE_BY_ID[geometricId];
         const geoLetter = geoEntry && geoEntry.kind === 'letter' ? geoEntry.letter : null;
-        if (geoLetter && isStaticCandidateCoherent(geoLetter, geom)) {
+        if (geoLetter && isStaticCandidateCoherent(geoLetter, geom, pts)) {
           return { label: geoLetter, score: 0.78, refined: true };
         }
       }
@@ -1941,6 +2011,7 @@
     humanizeGloss,
     assignAnatomicalHands,
     extractDynamicFrameFeatures,
+    computeDynamicSequenceMotion,
     smoothLandmarksEMA,
     canonicalizeHand3D,
     computePalmNormalUnit,

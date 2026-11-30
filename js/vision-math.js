@@ -624,11 +624,11 @@
     };
 
     const { index: I, middle: M, ring: R, pinky: K } = fingers;
-    const indexLateral = Math.abs(P2[8].x - P2[5].x) > Math.abs(P2[8].y - P2[5].y) * 0.85;
-    const middleLateral = Math.abs(P2[12].x - P2[9].x) > Math.abs(P2[12].y - P2[9].y) * 0.85;
     const indexDown = P2[8].y > P2[5].y + 0.14 * palm2D;
     const middleDown = P2[12].y > P2[9].y + 0.14 * palm2D;
     const ringDown = P2[16].y > P2[13].y + 0.14 * palm2D;
+    const indexLateral = Math.abs(P2[8].x - P2[5].x) > Math.abs(P2[8].y - P2[5].y) * 1.15 && !indexDown;
+    const middleLateral = Math.abs(P2[12].x - P2[9].x) > Math.abs(P2[12].y - P2[9].y) * 1.15 && !middleDown;
     const noDownFingers = !indexDown && !middleDown && !ringDown;
     const thumbDx = P2[4].x - P2[2].x;
     const thumbDy = P2[4].y - P2[2].y;
@@ -636,21 +636,33 @@
     const indexThumbParallel = (P2[8].x - P2[5].x) * thumbDx + (P2[8].y - P2[5].y) * thumbDy > 0;
     let id = null;
 
-    if (M && R && K && !I && pinchThumbIndex < 0.38) {
+    const idxDownOk = idxInfo.pipAngle >= 98 && P2[8].y > P2[5].y + 0.08 * palm2D;
+    const midDownOk = midInfo.pipAngle >= 98 && P2[12].y > P2[9].y + 0.08 * palm2D;
+    const rngDownOk = rngInfo.pipAngle >= 92 && P2[16].y > P2[13].y + 0.06 * palm2D;
+    const pnkNotDown = !K && P2[20].y < Math.max(P2[12].y, P2[16].y) - 0.10 * palm2D;
+    if (idxDownOk && midDownOk && rngDownOk && pnkNotDown) {
+      id = 'letra_m';
+    } else if (idxDownOk && midDownOk && !rngDownOk && pnkNotDown) {
+      id = rel(8, 12) > 0.42 || (P2[12].y - P2[8].y) > 0.22 * palm2D ? 'letra_p' : 'letra_n';
+    } else if (idxDownOk && !midDownOk && !rngDownOk && !K) {
+      id = 'letra_q';
+    }
+
+    if (!id && M && R && K && !I && pinchThumbIndex < 0.38) {
       id = 'letra_f';
     } else if (I && M && R && K) {
       const avgGap = (rel(8, 12) + rel(12, 16) + rel(16, 20)) / 3;
       const thumbAcrossPalm = thumbToRingMcp < 0.70 || thumbToMiddleMcp < 0.60 || thumbToIndexMcp < 0.56;
       id = thumbAcrossPalm && avgGap < 0.30 ? 'letra_b' : 'palma';
-    } else if (I && M && R && !K && indexDown && middleDown && ringDown) {
+    } else if (!id && I && M && R && !K && indexDown && middleDown && ringDown) {
       id = 'letra_m';
-    } else if (I && M && !R && !K && indexDown && middleDown) {
+    } else if (!id && I && M && !R && !K && indexDown && middleDown) {
       id = rel(4, 10) < 0.52 || rel(8, 12) > 0.34 ? 'letra_p' : 'letra_n';
-    } else if (I && !M && !R && !K && indexDown) {
+    } else if (!id && I && !M && !R && !K && indexDown) {
       id = 'letra_q';
-    } else if (I && M && !R && !K && indexLateral && middleLateral) {
+    } else if (!id && I && M && !R && !K && indexLateral && middleLateral) {
       id = 'letra_h';
-    } else if (I && M && !R && !K) {
+    } else if (!id && I && M && !R && !K) {
       const tipGapIM = rel(8, 12);
       const latDot =
         ((W[9].x - W[5].x) * (W[12].x - W[8].x) +
@@ -667,7 +679,7 @@
       id = 'letra_u';
     } else if (I && M && R && !K && noDownFingers) {
       id = 'letra_w';
-    } else if (I && !M && !R && !K) {
+    } else if (!id && I && !M && !R && !K) {
       const lAngle = angleDeg(W[4], W[2], W[5]);
       if (indexLateral && thumbLateral && indexThumbParallel && thumbToIndexMcp >= 0.62) id = 'letra_g';
       else if (thumbSpread && lAngle >= 45 && thumbToIndexMcp > 0.70) id = 'letra_l';
@@ -1318,23 +1330,14 @@
 
     const knuckleSpan = Math.max(1e-4, dist3(pts[5], pts[9]));
     const twoFingerSpan = dist3(pts[8], pts[12]);
-    const indexLateral = Math.abs(pts[8].x - pts[5].x) > Math.abs(pts[8].y - pts[5].y) * 0.80;
-    const middleLateral = Math.abs(pts[12].x - pts[9].x) > Math.abs(pts[12].y - pts[9].y) * 0.80;
+    const indexLateral = Math.abs(pts[8].x - pts[5].x) > Math.abs(pts[8].y - pts[5].y) * 1.15 && !(pts[8].y > pts[5].y + 0.14);
+    const middleLateral = Math.abs(pts[12].x - pts[9].x) > Math.abs(pts[12].y - pts[9].y) * 1.15 && !(pts[12].y > pts[9].y + 0.14);
     const pointingDownIndex = pts[8].y > pts[5].y + 0.10;
     const pointingDownMiddle = pts[12].y > pts[9].y + 0.10;
     const pointingDownRing = pts[16].y > pts[13].y + 0.10;
     const latDot = (pts[12].x - pts[8].x) * (pts[9].x - pts[5].x) + (pts[12].y - pts[8].y) * (pts[9].y - pts[5].y);
     const middleToRingDist = dist3(pts[12], pts[16]);
     const middleBelowRingY = pts[12].y - pts[16].y;
-
-    const pointingDownTwoFingers = (
-      idxAng >= 112 &&
-      midAng >= 102 &&
-      pts[12].y > pts[9].y + 0.05 &&
-      ringAng <= 130 &&
-      pinkyAng <= 130 &&
-      (middleToRingDist >= 0.24 || middleBelowRingY >= 0.12)
-    );
 
     const middleFoldedWithRing =
       middleStrictCurled || (midAng <= 115 && middleToRingDist < 0.24 && middleBelowRingY < 0.10);
@@ -1346,12 +1349,22 @@
       pinkyAng <= 130 &&
       middleFoldedWithRing
     );
-    const lspMDownPosture = idxAng >= 115 && midAng >= 115 && ringAng >= 110 &&
-      pointingDownIndex && pointingDownMiddle && pointingDownRing && pinkyCurled;
-    const lspNDownPosture = idxAng >= 115 && midAng >= 115 && pointingDownIndex &&
-      pointingDownMiddle && ringCurled && pinkyCurled && twoFingerSpan < knuckleSpan * 1.45;
+    const indexPointDown = pts[8].y > pts[5].y + 0.05 && pts[8].y > pts[6].y - 0.05;
+    const middlePointDown = pts[12].y > pts[9].y + 0.05 && pts[12].y > pts[10].y - 0.05;
+    const ringPointDown = pts[16].y > pts[13].y + 0.04 && pts[16].y > pts[14].y - 0.06;
+    const ringTuckedVsMid = ringCurled || (pts[16].y < pts[12].y - 0.12 && dist3(pts[16], pts[0]) < dist3(pts[12], pts[0]) * 0.94);
+    const pinkyTuckedVsDown = pinkyCurled || (pts[20].y < Math.max(pts[12].y, pts[16].y) - 0.12 && dist3(pts[20], pts[0]) < Math.max(dist3(pts[12], pts[0]), dist3(pts[16], pts[0])) * 0.94);
+    const lspMDownPosture = idxAng >= 95 && midAng >= 95 && ringAng >= 90 &&
+      indexPointDown && middlePointDown && ringPointDown && pinkyTuckedVsDown;
+    const lspNDownPosture = idxAng >= 95 && midAng >= 95 && indexPointDown && middlePointDown &&
+      !ringPointDown && ringTuckedVsMid && pinkyTuckedVsDown && twoFingerSpan < knuckleSpan * 1.60 &&
+      (pts[12].y - pts[8].y) < 0.24;
+    const pointingDownTwoFingers = (
+      idxAng >= 112 && midAng >= 102 && pts[12].y > pts[9].y + 0.05 && ringAng <= 130 && pinkyAng <= 130 &&
+      (middleToRingDist >= 0.24 || middleBelowRingY >= 0.12) && !lspNDownPosture && !lspMDownPosture &&
+      (twoFingerSpan >= knuckleSpan * 1.55 || pts[12].y - pts[8].y >= 0.22)
+    );
 
-    const enieFoldedPosture = ringCurled && pinkyCurled && !indexExtendedStraight && !middleExtendedStraight;
     const lspUHornsPosture = (
       idxAng >= 130 &&
       dist3(pts[8], pts[0]) > dist3(pts[6], pts[0]) * 1.10 &&
@@ -1376,6 +1389,9 @@
       dist3(pts[4], pts[5]) >= 0.64 &&
       dist3(pts[4], pts[17]) >= 0.80
     );
+    const enieFoldedPosture = Boolean(lspNDownPosture ||
+      (ringCurled && pinkyCurled && !indexExtendedStraight && !middleExtendedStraight &&
+        !lspMDownPosture && !pinkyExt && !yThumbPinkyPosture));
 
     return {
       indexExt,
@@ -1440,10 +1456,11 @@
     if (label === 'C') {
       return (geom.straightExtendedCount || 0) < 3 &&
         !(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt) &&
-        !geom.lspUHornsPosture;
+        !geom.lspUHornsPosture && !geom.lspMDownPosture && !geom.lspNDownPosture && !geom.pointingDownIndex;
     }
     if (label === 'X') {
-      return !geom.middleExt && !geom.ringExt && !geom.pinkyExt && (geom.straightExtendedCount || 0) < 2;
+      return !geom.middleExt && !geom.ringExt && !geom.pinkyExt && (geom.straightExtendedCount || 0) < 2 &&
+        (!pts || dist3(pts[8], pts[0]) > dist3(pts[12], pts[0]) * 1.08);
     }
     return true;
   }
@@ -1490,6 +1507,7 @@
       const geometryException = Boolean(
         (geom.lspUHornsPosture && geoLetter === 'U') ||
         (geom.lspMDownPosture && geoLetter === 'M') ||
+        (geom.lspNDownPosture && geoLetter === 'N') ||
         (geom.yThumbPinkyPosture && geoLetter === 'Y' && best.label === 'I') ||
         (geom.indexLateral && geom.middleLateral && geoLetter === 'H' && best.label === 'V')
       );
@@ -1497,7 +1515,7 @@
         priorityGeometry.has(geometricId) && geoCoherent &&
         (!bestCoherent || (best.label !== geoLetter && best.score < 0.58) || geometryException)
       ) {
-        return { label: geoLetter, score: Math.max(0.82, best.score), refined: best.label !== geoLetter };
+        return { label: geoLetter, score: Math.max((geom.lspMDownPosture || geom.lspNDownPosture) ? 0.78 : 0.82, best.score), refined: best.label !== geoLetter };
       }
       const closedVowels = ['A', 'E', 'O', 'S', 'T'];
       if (closedVowels.includes(best.label) && best.score >= 0.55 && bestCoherent) {
@@ -1510,12 +1528,14 @@
         const nextValid = pickNextCoherentCandidate(topCandidates, geom, pts, 0.18);
         if (nextValid) {
           if (nextValid.label === geoLetter || nextValid.score > 0.25) {
-            return { ...nextValid, score: Math.max(nextValid.score, 0.74) };
+            const downRescue = (nextValid.label === 'M' && geom.lspMDownPosture) ||
+              (nextValid.label === 'N' && geom.lspNDownPosture);
+            return { ...nextValid, score: Math.max(nextValid.score, downRescue ? 0.78 : 0.74) };
           }
           return nextValid;
         }
         if (geoLetter && /^[A-Y]$/.test(geoLetter) && isStaticCandidateCoherent(geoLetter, geom, pts)) {
-          return { label: geoLetter, score: 0.80, refined: true };
+          return { label: geoLetter, score: (geom.lspMDownPosture || geom.lspNDownPosture) ? 0.78 : 0.80, refined: true };
         }
         return null;
       }
@@ -1695,7 +1715,7 @@
         const prevAx = prev.aspect || ax;
         const prevCx = prev.index[0] * prevAx;
         const dx = cx - prevCx;
-        if (Math.abs(dx) >= avgPalm * 0.025) {
+        if (Math.abs(dx) >= avgPalm * 0.075) {
           const s = dx > 0 ? 1 : -1;
           if (!dirSequence.length || dirSequence[dirSequence.length - 1] !== s) {
             dirSequence.push(s);
@@ -1708,9 +1728,9 @@
     const spanY = Number.isFinite(maxY - minY) ? (maxY - minY) : 0;
     const enieDuration = enieWindow.length >= 2 ? (enieWindow[enieWindow.length - 1].at - enieWindow[0].at) : 0;
     const enieMotionOk = (
-      enieDuration >= 320 &&
-      spanX >= 0.20 * avgPalm &&
-      spanX > spanY * 1.10 &&
+      enieDuration >= 360 &&
+      spanX >= 0.30 * avgPalm &&
+      spanX > spanY * 1.25 &&
       reversals >= 2
     );
 

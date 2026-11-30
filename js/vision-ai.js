@@ -99,13 +99,13 @@
   const HAND_DROPOUT_GRACE_FRAMES = 8;
   const POSE_DROPOUT_GRACE_FRAMES = 8;
   const STATIC_HISTORY_MAX_MS = 900;
-  const DYNAMIC_EMIT_LOCK_MS = 1200;
+  const DYNAMIC_EMIT_LOCK_MS = 1450;
   const DYNAMIC_REPLACE_WINDOW_MS = 1200;
   const ENIE_GRU_MIN_CONF = 0.72;
   const ENIE_STREAK_REQUIRED = 2;
   const ZJ_GRU_MIN_CONF = 0.72;
   const ZJ_STREAK_REQUIRED = 2;
-  const ENIE_COMPATIBLE_LABELS = new Set(['N', 'M']);
+  const ENIE_COMPATIBLE_LABELS = new Set(['N']);
   const ENIE_INCOMPATIBLE_LABELS = new Set([
     'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'K', 'L',
     'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'Y', 'X'
@@ -707,7 +707,6 @@
 
     let mode = 'idle'; // idle | loading | live
     let cameraAiEnabled = true;
-    let wasLiveBeforeAiOff = false;
     let sessionToken = 0;
     let stream = null;
     let visionEngine = null;
@@ -781,12 +780,13 @@
       aiReadyEl.setAttribute('data-ready', state);
       if (state === 'ready') aiReadyEl.textContent = 'IA lista';
       else if (state === 'fallback') aiReadyEl.textContent = 'IA básica';
+      else if (state === 'paused') aiReadyEl.textContent = 'IA pausada';
       else aiReadyEl.textContent = 'Preparando IA…';
     }
 
     function syncHudVisibility() {
       if (!hudEl) return;
-      const shouldShow = mode === 'live' && overlayEnabled;
+      const shouldShow = mode === 'live' && overlayEnabled && cameraAiEnabled;
       hudEl.hidden = !shouldShow;
       hudEl.setAttribute('aria-hidden', String(!shouldShow));
     }
@@ -822,30 +822,50 @@
     }
 
     function setCameraAiEnabled(enabled, { focusChat = false } = {}) {
-      const nextEnabled = Boolean(enabled);
-      if (!nextEnabled && cameraAiEnabled) wasLiveBeforeAiOff = mode === 'live' || mode === 'loading';
-      cameraAiEnabled = nextEnabled;
+      cameraAiEnabled = Boolean(enabled);
       if (btnAiToggle) {
         btnAiToggle.setAttribute('aria-checked', String(cameraAiEnabled));
       }
       if (cameraAiEnabled) {
         if (aiOffPanel) aiOffPanel.hidden = true;
-        [stage, visionActions, visionOutput, viewToggles, statusBox, aiReadyEl].forEach((el) => {
-          if (el) el.hidden = false;
-        });
-        if (wasLiveBeforeAiOff) {
-          wasLiveBeforeAiOff = false;
-          startCamera();
+        if (btnOverlay) btnOverlay.disabled = false;
+        if (aiReadyEl) aiReadyEl.hidden = false;
+        setAiReadyState(tfModels || loadedTfModels ? 'ready' : 'loading');
+        if (progressLabel) progressLabel.textContent = DEFAULT_PROGRESS_LABEL;
+        if (mode === 'live') {
+          statusText.textContent = STATUS_TEXT.live;
+          const resume = Promise.allSettled([
+            visionEngine ? Promise.resolve(visionEngine) : getVisionEngine({ silent: true }),
+            tfModels || loadedTfModels ? Promise.resolve(tfModels || loadedTfModels) : loadTfModels()
+          ]).then(([engineResult, tfResult]) => {
+            if (engineResult.status === 'fulfilled') visionEngine = engineResult.value;
+            if (tfResult.status === 'fulfilled') tfModels = tfResult.value;
+            if (cameraAiEnabled && mode === 'live' && visionEngine) {
+              running = true;
+              lastVideoTime = -1;
+              syncHudVisibility();
+              scheduleNextFrame();
+            }
+          });
+          return resume;
         }
         return;
       }
 
-      resetToIdle();
-      setVisionExpanded(false);
-      [stage, visionActions, visionOutput, viewToggles, statusBox, aiReadyEl].forEach((el) => {
-        if (el) el.hidden = true;
-      });
+      running = false;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+      isLegacyProcessing = false;
+      clearCanvas();
+      resetDetection();
+      updateHandsCount(0);
+      syncHudVisibility();
+      if (btnOverlay) btnOverlay.disabled = true;
       if (aiOffPanel) aiOffPanel.hidden = false;
+      setAiReadyState('paused');
+      if (mode === 'live') statusText.textContent = 'Video en vivo (IA pausada)';
+      else if (mode === 'idle') statusText.textContent = 'Cámara inactiva';
+      if (progressLabel) progressLabel.textContent = 'Traducción IA pausada (solo video)';
       if (focusChat && chatInput) chatInput.focus();
     }
 
@@ -898,6 +918,10 @@
       }
       const cameraOn = nextMode === 'loading' || nextMode === 'live';
       btnStartLabel.textContent = cameraOn ? 'Detener Cámara' : 'Activar Cámara';
+      if (nextMode === 'live' && !cameraAiEnabled) {
+        statusText.textContent = 'Video en vivo (IA pausada)';
+        if (handsCountEl) handsCountEl.hidden = true;
+      }
       syncHudVisibility();
     }
 
@@ -1096,7 +1120,7 @@
       if (vw <= 0 || vh <= 0) return;
       const rawAr = vw / vh;
       const clampedAr = vw >= vh
-        ? Math.min(Math.max(rawAr, 4 / 3), 16 / 9)
+        ? 16 / 9
         : Math.min(Math.max(rawAr, 3 / 4), 1);
       if (stage) stage.style.setProperty('--vision-ar', clampedAr.toFixed(4));
       if (canvas.width !== vw || canvas.height !== vh) {
@@ -1187,11 +1211,13 @@
         throw err;
       }
       const isPortraitMobile = window.innerHeight > window.innerWidth && window.innerWidth <= 1024;
-      const idealWidth = isPortraitMobile ? 480 : 640;
-      const idealHeight = isPortraitMobile ? 640 : 480;
+      const idealWidth = isPortraitMobile ? 480 : 1280;
+      const idealHeight = isPortraitMobile ? 640 : 720;
       try {
         return await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: idealWidth }, height: { ideal: idealHeight } },
+          video: isPortraitMobile
+            ? { facingMode: 'user', width: { ideal: idealWidth }, height: { ideal: idealHeight } }
+            : { facingMode: 'user', aspectRatio: { ideal: 16 / 9 }, width: { ideal: idealWidth }, height: { ideal: idealHeight } },
           audio: false
         });
       } catch (err) {
@@ -1436,12 +1462,37 @@
     }
 
     async function startCamera() {
-      if (!cameraAiEnabled) return;
       if (mode === 'loading' || mode === 'live') return;
       stopCamera({ keepStatus: true });
       const token = sessionToken;
       showNotice('');
       resetOutput();
+      if (!cameraAiEnabled) {
+        setStatus('loading');
+        const camResult = await Promise.allSettled([openCamera()]);
+        if (token !== sessionToken || camResult[0].status !== 'fulfilled') {
+          if (camResult[0].status === 'rejected') failCameraToNotice(cameraErrorMessage(camResult[0].reason));
+          return;
+        }
+        stream = camResult[0].value;
+        try {
+          video.srcObject = stream;
+          video.muted = true;
+          video.playsInline = true;
+          video.setAttribute('playsinline', '');
+          await video.play().catch(() => {});
+          await waitForVideoReady();
+          if (token !== sessionToken) return;
+          syncCanvasToVideo();
+          bindViewportSyncListeners();
+          running = false;
+          setStatus('live');
+          if (progressLabel) progressLabel.textContent = 'Traducción IA pausada (solo video)';
+        } catch (_) {
+          if (token === sessionToken) failCameraToNotice('No se pudo mostrar el video de la cámara.');
+        }
+        return;
+      }
       setStatus('loading');
 
       const readyModels = tfModels || loadedTfModels;
@@ -1513,6 +1564,12 @@
 
         syncCanvasToVideo();
         bindViewportSyncListeners();
+        if (!cameraAiEnabled) {
+          running = false;
+          setStatus('live');
+          if (progressLabel) progressLabel.textContent = 'Traducción IA pausada (solo video)';
+          return;
+        }
         running = true;
         frameCounter = 0;
         isLegacyProcessing = false;
@@ -1531,6 +1588,7 @@
     /** Bucle de video ~60 fps: Manos cada frame; Pose cada 2 frames; Face omitido si TF.js activo. */
     function loop() {
       rafId = 0;
+      if (!cameraAiEnabled) return;
       if (!running || !visionEngine || mode !== 'live') return;
       if (video.readyState < 2 || video.paused || video.ended) {
         scheduleNextFrame();
@@ -2411,13 +2469,13 @@
         ENIE_INCOMPATIBLE_LABELS.has(latestStatic.top1) &&
         latestStatic.top1Prob >= 0.48;
       const foldedNMPosture = Boolean(postures && postures.enieFoldedPosture);
-      const compatibleEnieHistory = !staticHasNM
-        ? !postures || !postures.lspUHornsPosture
-        : (
-            hasStaticCandidate(ENIE_COMPATIBLE_LABELS, 0.28) ||
-            (ENIE_COMPATIBLE_LABELS.has(lastStaticConfirmed.label) && evalNow - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS)
-          );
-      const eniePostureOk = foldedNMPosture && compatibleEnieHistory && !activeIncompatible;
+      const compatibleEnieHistory = Boolean(
+        (postures && postures.lspNDownPosture) ||
+        hasStaticCandidate(ENIE_COMPATIBLE_LABELS, 0.22) ||
+        (lastStaticConfirmed.label === 'N' && evalNow - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS)
+      );
+      const eniePostureOk = foldedNMPosture && compatibleEnieHistory && !(postures && postures.lspMDownPosture) &&
+        !isWristSteady(spellTrackBuffer, 4) && !activeIncompatible;
       const enieGruStrong = motion.enieMotionOk && motion.reversals >= 2 &&
         motion.spanX >= 0.24 * lastPalmNow && pEnie >= ENIE_GRU_MIN_CONF;
       const enieHybridConsensus = motion.enieMotionOk && pEnie >= 0.52 && motion.spanX >= 0.28 * lastPalmNow && motion.reversals >= 3;

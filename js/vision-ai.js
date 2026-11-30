@@ -51,6 +51,8 @@
     extractDynamicFrameFeatures,
     computeDynamicSequenceMotion,
     smoothLandmarksEMA,
+    createOneEuroFilter,
+    smoothLandmarksOneEuro,
     canonicalizeHand3D,
     computePalmNormalUnit,
     extractHand16Angles,
@@ -117,10 +119,10 @@
     'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Z'
   ]);
   const STATIC_SPACE_LABEL = 'ESPACIO';
-  const SPELL_SESSION_HOLD_MS = 1800;
+  const SPELL_SESSION_HOLD_MS = 2800;
   const SPELL_CANDIDATE_PAUSE_WORDS_MS = 180;
-  const DYNAMIC_MAX_THRESHOLD = 0.68;
-  const DYNAMIC_SECOND_MARGIN = 0.18;
+  const DYNAMIC_MAX_THRESHOLD = 0.78;
+  const DYNAMIC_SECOND_MARGIN = 0.25;
   const MAX_TRAIL_POINTS = 14;
   const HUD_TOP2_THROTTLE_MS = 140;
   const MIN_FRAME_INTERVAL_MS = 16;
@@ -636,6 +638,8 @@
     refineStatic3DLabel,
     analyzeTrajectoryMotion,
     smoothLandmarksEMA,
+    createOneEuroFilter,
+    smoothLandmarksOneEuro,
     analyzeBiomechanics,
     detectWideArmMotion,
     isWristSteady,
@@ -754,6 +758,15 @@
     const dynamicFlatInput = new Float32Array(DYNAMIC_SEQ_LEN * DYNAMIC_NUM_FEATURES);
     const smoothedHandSlots = { Left: null, Right: null };
     const smoothedWorldSlots = { Left: null, Right: null };
+    const handOneEuroFilters = {
+      Left: createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 }),
+      Right: createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 })
+    };
+    const worldOneEuroFilters = {
+      Left: createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 }),
+      Right: createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 })
+    };
+    let poseOneEuroFilter = createOneEuroFilter({ minCutoff: 1.0, beta: 0.06 });
     const trajHistory = [];
     const recentStaticHistory = [];
     const trajectoryState = { label: null, prob: 0, at: 0 };
@@ -767,10 +780,23 @@
     const voteBuffer = [];
     const dynamicSeqBuffer = [];
     const spellTrackBuffer = [];
+    const alphaVoteBuffer = [];
     const twoHandSettleBuffer = [];
     const detection = { id: null, since: 0, lastSeen: 0, confirmed: false, scoreSum: 0, scoreN: 0, meta: null };
     const dynCandidate = { id: null, streak: 0, lastProb: 0, since: 0 };
-    const spellCandidate = { label: null, since: 0, lastSeen: 0, confirmed: false, scoreSum: 0, scoreN: 0, alts: null };
+    const spellCandidate = { label: null, since: 0, lastSeen: 0, confirmed: false, scoreSum: 0, scoreN: 0, alts: null, progress: 0 };
+
+    function resetHandFilter(side) {
+      handOneEuroFilters[side] = createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 });
+    }
+
+    function resetWorldFilter(side) {
+      worldOneEuroFilters[side] = createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 });
+    }
+
+    function resetPoseFilter() {
+      poseOneEuroFilter = createOneEuroFilter({ minCutoff: 1.0, beta: 0.06 });
+    }
 
     function setAiReadyState(state) {
       if (!aiReadyEl) return;
@@ -874,6 +900,7 @@
       spellCandidate.scoreSum = 0;
       spellCandidate.scoreN = 0;
       spellCandidate.alts = null;
+      spellCandidate.progress = 0;
     }
 
     function resetTrajectory() {
@@ -1121,6 +1148,11 @@
       smoothedHandSlots.Right = null;
       smoothedWorldSlots.Left = null;
       smoothedWorldSlots.Right = null;
+      resetHandFilter('Left');
+      resetHandFilter('Right');
+      resetWorldFilter('Left');
+      resetWorldFilter('Right');
+      resetPoseFilter();
       trailPoints.length = 0;
       wristMacroBuffer.length = 0;
       lastHudTop2At = 0;
@@ -1130,6 +1162,7 @@
       voteBuffer.length = 0;
       dynamicSeqBuffer.length = 0;
       spellTrackBuffer.length = 0;
+      alphaVoteBuffer.length = 0;
       prevPalmOrientation = null;
       latestPoseLandmarks = null;
       smoothedPoseLandmarks = null;
@@ -1366,9 +1399,9 @@
           baseOptions: { modelAssetPath: HAND_MODEL_URL },
           runningMode: 'VIDEO',
           numHands: 2,
-          minHandDetectionConfidence: 0.35,
-          minHandPresenceConfidence: 0.35,
-          minTrackingConfidence: 0.35
+          minHandDetectionConfidence: 0.50,
+          minHandPresenceConfidence: 0.50,
+          minTrackingConfidence: 0.50
         }),
         createPoseLandmarker()
       ]);
@@ -1408,8 +1441,8 @@
       instance.setOptions({
         maxNumHands: 2,
         modelComplexity: lowPowerDevice ? 0 : 1,
-        minDetectionConfidence: 0.35,
-        minTrackingConfidence: 0.35
+        minDetectionConfidence: 0.50,
+        minTrackingConfidence: 0.50
       });
       instance.onResults((legacyRes) => {
         if (!running || !legacyRes) return;
@@ -1627,17 +1660,21 @@
                 if (rawPose) {
                   missingPoseFrames = 0;
                   latestPoseLandmarks = rawPose;
-                  smoothedPoseLandmarks = smoothLandmarksEMA(smoothedPoseLandmarks, rawPose, POSE_EMA_ALPHA, 0.4);
+                  smoothedPoseLandmarks = smoothLandmarksOneEuro(poseOneEuroFilter, rawPose, auxTs);
                 } else {
                   missingPoseFrames += 1;
                   if (missingPoseFrames > POSE_DROPOUT_GRACE_FRAMES) {
                     latestPoseLandmarks = null;
                     smoothedPoseLandmarks = null;
+                    resetPoseFilter();
                   }
                 }
               } catch (poseErr) {
                 console.warn('[Cámara IA]', poseErr);
                 visionEngine.poseLandmarker = null;
+                latestPoseLandmarks = null;
+                smoothedPoseLandmarks = null;
+                resetPoseFilter();
               }
             }
             if (runFaceNow) {
@@ -1709,7 +1746,7 @@
       return clamp(minDim / 480, 0.75, 1.8);
     }
 
-    function drawUpperBodySkeleton(poseLandmarks, framing = 'optimo') {
+    function drawUpperBodySkeleton(poseLandmarks, framing = 'optimo', handEntries = []) {
       if (!overlayEnabled || !Array.isArray(poseLandmarks) || poseLandmarks.length < 17) return;
       const w = canvas.width;
       const h = canvas.height;
@@ -1717,6 +1754,27 @@
       const high = document.documentElement.getAttribute('data-contrast') === 'high';
       const warn = framing === 'muy_cerca' || framing === 'hombros_cortados';
       const vis = (pt) => (pt && typeof pt.visibility === 'number' ? pt.visibility : 1);
+      const points = poseLandmarks.slice();
+      [15, 16].forEach((wristIdx) => {
+        const poseWrist = points[wristIdx];
+        if (!poseWrist || !Array.isArray(handEntries) || !handEntries.length) return;
+        let nearest = null;
+        let nearestDistance = Infinity;
+        handEntries.forEach((entry) => {
+          const handWrist = entry && entry.landmarks && entry.landmarks[0];
+          if (!handWrist) return;
+          const distance = Math.hypot(poseWrist.x - handWrist.x, poseWrist.y - handWrist.y);
+          if (distance < nearestDistance) {
+            nearest = handWrist;
+            nearestDistance = distance;
+          }
+        });
+        if (nearest && nearestDistance < 0.22) {
+          points[wristIdx] = { ...poseWrist, x: nearest.x, y: nearest.y };
+        }
+      });
+      const hips = [points[23], points[24]];
+      const hipsVisible = hips.every((pt) => pt && vis(pt) >= 0.55 && pt.y <= 0.94);
 
       const halo = high ? '#121820' : '#FFFFFF';
       const stroke = high ? '#F59E0B' : (warn ? '#D97706' : '#0284C7');
@@ -1732,18 +1790,19 @@
         ctx.lineWidth = lineW * uiScale;
         ctx.beginPath();
 
-        const nose = poseLandmarks[0];
-        const ls = poseLandmarks[11];
-        const rs = poseLandmarks[12];
-        if (nose && ls && rs && vis(nose) >= 0.20 && vis(ls) >= 0.20 && vis(rs) >= 0.20) {
+        const nose = points[0];
+        const ls = points[11];
+        const rs = points[12];
+        if (nose && ls && rs && vis(nose) >= 0.45 && vis(ls) >= 0.45 && vis(rs) >= 0.45) {
           ctx.moveTo(nose.x * w, nose.y * h);
           ctx.lineTo(((ls.x + rs.x) / 2) * w, ((ls.y + rs.y) / 2) * h);
         }
 
         POSE_UPPER_EDGES.forEach(([a, b]) => {
-          const pa = poseLandmarks[a];
-          const pb = poseLandmarks[b];
-          if (!pa || !pb || vis(pa) < 0.20 || vis(pb) < 0.20) return;
+          const pa = points[a];
+          const pb = points[b];
+          if (!pa || !pb || vis(pa) < 0.45 || vis(pb) < 0.45) return;
+          if ((a === 23 || a === 24 || b === 23 || b === 24) && !hipsVisible) return;
           ctx.moveTo(pa.x * w, pa.y * h);
           ctx.lineTo(pb.x * w, pb.y * h);
         });
@@ -1754,8 +1813,8 @@
       drawSegmentList(stroke, 3);
 
       [0, 11, 12, 13, 14, 15, 16, 23, 24].forEach((idx) => {
-        const pt = poseLandmarks[idx];
-        if (!pt || vis(pt) < 0.20) return;
+        const pt = points[idx];
+        if (!pt || vis(pt) < 0.45 || ((idx === 23 || idx === 24) && !hipsVisible)) return;
         ctx.beginPath();
         ctx.arc(pt.x * w, pt.y * h, (idx === 0 ? 5.5 : 4.5) * uiScale, 0, Math.PI * 2);
         ctx.fillStyle = nodeFill;
@@ -1773,14 +1832,19 @@
       const high = document.documentElement.getAttribute('data-contrast') === 'high';
       const isLeft = anatomicalSide === 'Left';
       const haloColor = high ? '#121820' : '#FFFFFF';
-      const lineColor = high ? (isLeft ? '#FFFFFF' : '#F59E0B') : (isLeft ? '#15803D' : '#0F4C81');
+      const progressActive = spellCandidate.progress >= 0.45 || dynCandidate.streak >= 1;
+      const lineColor = progressActive
+        ? (high ? '#F59E0B' : '#15803D')
+        : (high ? (isLeft ? '#FFFFFF' : '#F59E0B') : (isLeft ? '#15803D' : '#0F4C81'));
       const dotColor = high ? (isLeft ? '#F59E0B' : '#FFFFFF') : (isLeft ? '#86EFAC' : '#F59E0B');
+      const thumbColor = high ? '#F59E0B' : '#D97706';
 
       const w = canvas.width;
       const h = canvas.height;
       ctx.save();
-      [[haloColor, 7], [lineColor, 3.5]].forEach(([color, width]) => {
+      [[haloColor, 4, 0.42], [lineColor, 2.4, 1]].forEach(([color, width, alpha]) => {
         ctx.strokeStyle = color;
+        ctx.globalAlpha = alpha;
         ctx.lineWidth = width * uiScale;
         ctx.lineCap = 'round';
         ctx.beginPath();
@@ -1794,13 +1858,14 @@
         ctx.stroke();
       });
 
-      ctx.fillStyle = dotColor;
+      ctx.globalAlpha = 0.9;
       ctx.strokeStyle = '#121820';
       ctx.lineWidth = 1.8 * uiScale;
       landmarks.forEach((p, idx) => {
-        const radius = (idx === 0 || idx === 4 || idx === 8 || idx === 20 ? 5 : 3.8) * uiScale;
+        const radius = clamp(3.2 - (p.z || 0) * 14, 2.2, 4.8) * uiScale;
         ctx.beginPath();
         ctx.arc(p.x * w, p.y * h, radius, 0, Math.PI * 2);
+        ctx.fillStyle = idx >= 1 && idx <= 4 ? thumbColor : dotColor;
         ctx.fill();
         ctx.stroke();
       });
@@ -1809,7 +1874,8 @@
         const cx = ((landmarks[0].x + landmarks[5].x + landmarks[9].x + landmarks[17].x) / 4) * w;
         const cy = ((landmarks[0].y + landmarks[5].y + landmarks[9].y + landmarks[17].y) / 4) * h;
         ctx.beginPath();
-        ctx.arc(cx, cy, 8 * uiScale, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 3.5 * uiScale, 0, Math.PI * 2);
+        ctx.globalAlpha = 0.55;
         ctx.fillStyle = palm.orientation === 'frente' ? lineColor : haloColor;
         ctx.fill();
         ctx.lineWidth = 2.5 * uiScale;
@@ -1825,6 +1891,7 @@
           ctx.stroke();
         }
       }
+      ctx.globalAlpha = 1;
       ctx.restore();
     }
 
@@ -2142,7 +2209,7 @@
           }
 
           const topRawLabel = rawBestIdx >= 0 ? labels[rawBestIdx] : '';
-          if (backgroundProbability >= 0.22 || topRawLabel === backgroundClass) {
+          if (backgroundProbability >= 0.12 || topRawLabel === backgroundClass) {
             resetDynamicCandidate();
             return;
           }
@@ -2265,9 +2332,11 @@
 
       if (progressLabel) progressLabel.textContent = `Estabilizando: ${displayChar} (${CONFIRM_SPELL_MS} ms)`;
       lastDetectEl.textContent = `Deletreo en vivo: ${displayChar} · Confianza: ${pct}%`;
+      spellCandidate.progress = progress;
 
       if (progress >= 1 && !spellCandidate.confirmed) {
         spellCandidate.confirmed = true;
+        alphaVoteBuffer.length = 0;
         const isSpace = spellCandidate.label === SPACE_TOKEN_LABEL;
         const tokenId = `spell:${spellCandidate.label}`;
         const last = lastAddedAt[tokenId];
@@ -2783,9 +2852,19 @@
               spellAlts.push({ label: cand.label, score: Number(cand.score.toFixed(3)) });
             }
           });
-          if (staticSteady) {
-            feedSpellLetter(resolvedLabel, resolvedScore, evalNow, spellAlts);
+          if (staticSteady && resolvedLabel) {
+            alphaVoteBuffer.push({ label: resolvedLabel, score: resolvedScore, alts: spellAlts });
+            if (alphaVoteBuffer.length > 4) alphaVoteBuffer.shift();
+            const matchingVotes = alphaVoteBuffer.filter((vote) => vote.label === resolvedLabel);
+            if (matchingVotes.length >= 3) {
+              const averageScore = matchingVotes.reduce((sum, vote) => sum + vote.score, 0) / matchingVotes.length;
+              feedSpellLetter(resolvedLabel, averageScore, evalNow, matchingVotes[matchingVotes.length - 1].alts);
+            }
+          } else if (staticSteady) {
+            alphaVoteBuffer.length = 0;
+            feedSpellLetter(null, 0, evalNow);
           } else {
+            alphaVoteBuffer.length = 0;
             if (spellCandidate.label) {
               resetSpellCandidate();
               setProgress(0);
@@ -2806,6 +2885,11 @@
 
     /* ---------- Procesamiento de resultados MediaPipe (helpers desacoplados) ---------- */
     function handleNoHandsFrame(poseForFrame, aspect, now) {
+      alphaVoteBuffer.length = 0;
+      resetHandFilter('Left');
+      resetHandFilter('Right');
+      resetWorldFilter('Left');
+      resetWorldFilter('Right');
       missingHandFrames += 1;
       const bioNoHands = analyzeBiomechanics(poseForFrame, [], true, aspect);
       drawUpperBodySkeleton(poseForFrame, bioNoHands.framing);
@@ -2845,6 +2929,9 @@
       lastStaticConfirmed.at = 0;
       smoothedWorldSlots.Left = null;
       smoothedWorldSlots.Right = null;
+      resetHandFilter('Left');
+      resetHandFilter('Right');
+      resetPoseFilter();
       trailPoints.length = 0;
       wristMacroBuffer.length = 0;
       motionBuffer.length = 0;
@@ -2876,14 +2963,14 @@
       }
     }
 
-    function buildSmoothedHandEntries(rawLandmarks, allHandedness, allWorldLandmarks, poseForFrame) {
+    function buildSmoothedHandEntries(rawLandmarks, allHandedness, allWorldLandmarks, poseForFrame, now) {
       const assigned = assignAnatomicalHands(rawLandmarks, allHandedness, poseForFrame);
       smoothedHandSlots.Left = assigned.Left
-        ? smoothLandmarksEMA(smoothedHandSlots.Left, assigned.Left, HAND_EMA_ALPHA)
-        : null;
+        ? smoothLandmarksOneEuro(handOneEuroFilters.Left, assigned.Left, now)
+        : (resetHandFilter('Left'), null);
       smoothedHandSlots.Right = assigned.Right
-        ? smoothLandmarksEMA(smoothedHandSlots.Right, assigned.Right, HAND_EMA_ALPHA)
-        : null;
+        ? smoothLandmarksOneEuro(handOneEuroFilters.Right, assigned.Right, now)
+        : (resetHandFilter('Right'), null);
 
       const rawMpPrimarySide = rawLandmarks.length === 1
         ? normalizeHandedness(allHandedness[0] && allHandedness[0][0])
@@ -2891,16 +2978,16 @@
 
       if (rawLandmarks.length === 1 && Array.isArray(allWorldLandmarks[0]) && allWorldLandmarks[0].length >= 21) {
         const otherSide = rawMpPrimarySide === 'Right' ? 'Left' : 'Right';
-        smoothedWorldSlots[rawMpPrimarySide] = smoothLandmarksEMA(
-          smoothedWorldSlots[rawMpPrimarySide],
-          allWorldLandmarks[0],
-          HAND_EMA_ALPHA,
-          0.5
+        smoothedWorldSlots[rawMpPrimarySide] = smoothLandmarksOneEuro(
+          worldOneEuroFilters[rawMpPrimarySide], allWorldLandmarks[0], now
         );
         smoothedWorldSlots[otherSide] = null;
+        resetWorldFilter(otherSide);
       } else {
         smoothedWorldSlots.Left = null;
         smoothedWorldSlots.Right = null;
+        resetWorldFilter('Left');
+        resetWorldFilter('Right');
       }
 
       const handEntries = [];
@@ -2919,7 +3006,9 @@
         rawLandmarks.forEach((lm, idx) => {
           const rawMpSide = normalizeHandedness(allHandedness[idx] && allHandedness[idx][0]);
           const side = rawMpSide === 'Left' ? 'Right' : 'Left';
-          handEntries.push({ side, landmarks: lm, rawMpSide });
+          const landmarks = smoothLandmarksOneEuro(handOneEuroFilters[side], lm, now);
+          smoothedHandSlots[side] = landmarks;
+          handEntries.push({ side, landmarks, rawMpSide });
         });
       }
       return handEntries;
@@ -2927,7 +3016,7 @@
 
     function renderVisionOverlay(handEntries, poseForFrame, bio, aspect, now) {
       pushTrailPoint(handEntries[0].landmarks, now);
-      drawUpperBodySkeleton(poseForFrame, bio.framing);
+      drawUpperBodySkeleton(poseForFrame, bio.framing, handEntries);
       drawMotionTrail();
 
       handEntries.forEach(({ side, landmarks }) => {
@@ -2965,6 +3054,7 @@
       let singleHandCtx = null;
       let wideArmMotion = false;
       if (handEntries.length >= 2) {
+        alphaVoteBuffer.length = 0;
         lastLetterConfirmedAt = 0;
         wristMacroBuffer.length = 0;
         recentStaticHistory.length = 0;
@@ -3051,7 +3141,7 @@
       };
 
       evaluateDynamicWordsTf(smoothedResults, now, handEntries.length, bio, {
-        pauseWordDispatch: spellingSessionActive,
+        pauseWordDispatch: spellingSessionActive && handEntries.length === 1,
         wideArmMotion
       });
 
@@ -3173,7 +3263,7 @@
         }
       }
 
-      const handEntries = buildSmoothedHandEntries(rawLandmarks, allHandedness, allWorldLandmarks, poseForFrame);
+      const handEntries = buildSmoothedHandEntries(rawLandmarks, allHandedness, allWorldLandmarks, poseForFrame, now);
       const handsForFrame = handEntries.map((entry) => entry.landmarks);
 
       if (handsForFrame.length === 1) {

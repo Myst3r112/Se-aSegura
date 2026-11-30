@@ -598,6 +598,7 @@
     const thumbToRingMcp = rel(4, 13);
     const thumbToRingPip = rel(4, 14);
     const thumbToPinkyMcp = rel(4, 17);
+    const thumbAbducted = rel(4, 5) >= 0.62 && rel(4, 9) >= 0.72;
 
     const thumbSpread =
       thumbToPinkyMcp > rel(3, 17) * 1.03 &&
@@ -636,14 +637,20 @@
     const indexThumbParallel = (P2[8].x - P2[5].x) * thumbDx + (P2[8].y - P2[5].y) * thumbDy > 0;
     let id = null;
 
+    const idxRealDown = idxInfo.pipAngle >= 118 && P2[8].y > P2[6].y + 0.12 && P2[8].y > P2[5].y + 0.22;
+    const midRealDown = midInfo.pipAngle >= 118 && P2[12].y > P2[10].y + 0.12 && P2[12].y > P2[9].y + 0.22;
+    const rngRealDown = rngInfo.pipAngle >= 115 && P2[16].y > P2[14].y + 0.11 && P2[16].y > P2[13].y + 0.20;
     const idxDownOk = idxInfo.pipAngle >= 98 && P2[8].y > P2[5].y + 0.08 * palm2D;
     const midDownOk = midInfo.pipAngle >= 98 && P2[12].y > P2[9].y + 0.08 * palm2D;
     const rngDownOk = rngInfo.pipAngle >= 92 && P2[16].y > P2[13].y + 0.06 * palm2D;
     const pnkNotDown = !K && P2[20].y < Math.max(P2[12].y, P2[16].y) - 0.10 * palm2D;
-    if (idxDownOk && midDownOk && rngDownOk && pnkNotDown) {
+    if (idxRealDown && midRealDown && rngRealDown && pnkNotDown) {
       id = 'letra_m';
+    } else if (idxRealDown && midRealDown && !rngRealDown && pnkNotDown) {
+      const clearlySeparated = rel(8, 12) > 0.42 || (P2[12].y - P2[8].y) > 0.22 * palm2D;
+      id = clearlySeparated ? 'letra_p' : 'letra_n';
     } else if (idxDownOk && midDownOk && !rngDownOk && pnkNotDown) {
-      id = rel(8, 12) > 0.42 || (P2[12].y - P2[8].y) > 0.22 * palm2D ? 'letra_p' : 'letra_n';
+      id = 'letra_p';
     } else if (idxDownOk && !midDownOk && !rngDownOk && !K) {
       id = 'letra_q';
     }
@@ -675,9 +682,8 @@
     } else if (!id && I && !M && !R && !K) {
       const lAngle = angleDeg(W[4], W[2], W[5]);
       if (indexLateral && thumbLateral && indexThumbParallel && thumbToIndexMcp >= 0.62) id = 'letra_g';
-      else if (thumbSpread && lAngle >= 45 && thumbToIndexMcp > 0.70) id = 'letra_l';
-      else if (midInfo.reachTip >= 1.04 && rel(4, 12) < 0.42 && rel(4, 16) < 0.54 && !thumbSpread) id = 'letra_d';
-      else id = 'indice';
+      else if (thumbAbducted) id = 'letra_l';
+      else id = 'letra_d';
     } else if (!I && !M && !R && K) {
       id = thumbToIndexMcp > 0.62 && thumbToPinkyMcp > 0.78 ? 'letra_y' : 'letra_i';
     } else if (!I && !M && !R && !K) {
@@ -1026,6 +1032,66 @@
     return out;
   }
 
+  function createOneEuroFilter({ minCutoff = 1.4, beta = 0.08, dCutoff = 1.0 } = {}) {
+    return {
+      minCutoff: Math.max(0.001, minCutoff),
+      beta: Math.max(0, beta),
+      dCutoff: Math.max(0.001, dCutoff),
+      lastTimestamp: null,
+      points: null
+    };
+  }
+
+  function smoothLandmarksOneEuro(filterState, landmarks, timestampMs) {
+    if (!filterState || !Array.isArray(landmarks) || landmarks.length === 0) return null;
+    const timestamp = Number.isFinite(timestampMs) ? timestampMs : Date.now();
+    const dimensions = ['x', 'y', 'z', 'visibility'];
+    const clonePoint = (point) => ({
+      x: Number.isFinite(point.x) ? point.x : 0,
+      y: Number.isFinite(point.y) ? point.y : 0,
+      z: Number.isFinite(point.z) ? point.z : 0,
+      visibility: Number.isFinite(point.visibility) ? point.visibility : 1
+    });
+    const current = landmarks.map(clonePoint);
+    if (!Array.isArray(filterState.points) || filterState.points.length !== current.length ||
+        !Number.isFinite(filterState.lastTimestamp) || timestamp <= filterState.lastTimestamp) {
+      filterState.points = current.map((point) => ({
+        raw: { ...point },
+        filtered: { ...point },
+        derivative: { x: 0, y: 0, z: 0, visibility: 0 }
+      }));
+      filterState.lastTimestamp = timestamp;
+      return current;
+    }
+
+    const dt = Math.max(0.001, (timestamp - filterState.lastTimestamp) / 1000);
+    const alphaFor = (cutoff) => {
+      const tau = 1 / (2 * Math.PI * Math.max(0.001, cutoff));
+      return 1 / (1 + tau / dt);
+    };
+    const output = current.map((point, index) => {
+      const previous = filterState.points[index];
+      const nextState = { raw: {}, filtered: {}, derivative: {} };
+      const filteredPoint = {};
+      dimensions.forEach((key) => {
+        const derivative = (point[key] - previous.raw[key]) / dt;
+        const dAlpha = alphaFor(filterState.dCutoff);
+        const derivativeHat = previous.derivative[key] + dAlpha * (derivative - previous.derivative[key]);
+        const cutoff = filterState.minCutoff + filterState.beta * Math.abs(derivativeHat);
+        const alpha = alphaFor(cutoff);
+        const filtered = previous.filtered[key] + alpha * (point[key] - previous.filtered[key]);
+        nextState.raw[key] = point[key];
+        nextState.derivative[key] = derivativeHat;
+        nextState.filtered[key] = filtered;
+        filteredPoint[key] = filtered;
+      });
+      filterState.points[index] = nextState;
+      return filteredPoint;
+    });
+    filterState.lastTimestamp = timestamp;
+    return output;
+  }
+
   function canonicalizeHand3D(points, handedness = 'Right') {
     if (!Array.isArray(points) || points.length < 21 || !points[0] || !points[9]) return null;
     const w = points[0];
@@ -1273,6 +1339,12 @@
         enieFoldedPosture: false,
         lspUHornsPosture: false,
         yThumbPinkyPosture: false,
+        cArcPosture: false,
+        oPinchPosture: false,
+        thumbAbductedL: false,
+        indexRealDown: false,
+        middleRealDown: false,
+        ringRealDown: false,
         indexLateral: false,
         middleLateral: false,
         pointingDownIndex: false,
@@ -1349,11 +1421,14 @@
     const ringPointDown = pts[16].y > pts[13].y + 0.04 && pts[16].y > pts[14].y - 0.06;
     const ringTuckedVsMid = ringCurled || (pts[16].y < pts[12].y - 0.12 && dist3(pts[16], pts[0]) < dist3(pts[12], pts[0]) * 0.94);
     const pinkyTuckedVsDown = pinkyCurled || (pts[20].y < Math.max(pts[12].y, pts[16].y) - 0.12 && dist3(pts[20], pts[0]) < Math.max(dist3(pts[12], pts[0]), dist3(pts[16], pts[0])) * 0.94);
-    const lspMDownPosture = idxAng >= 95 && midAng >= 95 && ringAng >= 90 &&
-      indexPointDown && middlePointDown && ringPointDown && pinkyTuckedVsDown;
-    const lspNDownPosture = idxAng >= 95 && midAng >= 95 && indexPointDown && middlePointDown &&
-      !ringPointDown && ringTuckedVsMid && pinkyTuckedVsDown && twoFingerSpan < knuckleSpan * 1.60 &&
-      (pts[12].y - pts[8].y) < 0.24;
+    const indexRealDown = idxAng >= 118 && pts[8].y > pts[6].y + 0.12 && pts[8].y > pts[5].y + 0.22;
+    const middleRealDown = midAng >= 118 && pts[12].y > pts[10].y + 0.12 && pts[12].y > pts[9].y + 0.22;
+    const ringRealDown = ringAng >= 115 && pts[16].y > pts[14].y + 0.11 && pts[16].y > pts[13].y + 0.20;
+    const ringClearlyTucked = !ringRealDown && (ringCurled || pts[16].y < pts[12].y - 0.14);
+    const pinkyClearlyTucked = pinkyCurled || pts[20].y < Math.max(pts[12].y, pts[16].y) - 0.14;
+    const lspMDownPosture = indexRealDown && middleRealDown && ringRealDown && pinkyClearlyTucked;
+    const lspNDownPosture = indexRealDown && middleRealDown && ringClearlyTucked && pinkyClearlyTucked &&
+      twoFingerSpan < knuckleSpan * 1.55 && (pts[12].y - pts[8].y) < 0.22;
     const pointingDownTwoFingers = (
       idxAng >= 112 && midAng >= 102 && pts[12].y > pts[9].y + 0.05 && ringAng <= 130 && pinkyAng <= 130 &&
       (middleToRingDist >= 0.24 || middleBelowRingY >= 0.12) && !lspNDownPosture && !lspMDownPosture &&
@@ -1375,14 +1450,20 @@
       pts[16].y > pts[20].y + 0.12 &&
       dist3(pts[4], pts[9]) < 0.92
     );
+    const thumbToIndexTip = dist3(pts[4], pts[8]);
+    const thumbToMidTip = dist3(pts[4], pts[12]);
+    const cArcPosture = !lspMDownPosture && !lspNDownPosture && !indexExt && !middleExt && !ringExt && !pinkyExt &&
+      thumbToIndexTip >= 0.38 && thumbToIndexTip <= 1.15 && idxAng >= 75 && idxAng <= 155 && midAng >= 75 && midAng <= 155;
+    const oPinchPosture = !indexExt && !middleExt && thumbToIndexTip < 0.36 && thumbToMidTip < 0.45;
+    const thumbAbductedL = dist3(pts[4], pts[5]) >= 0.62 && dist3(pts[4], pts[9]) >= 0.72;
     const yThumbPinkyPosture = (
       !indexExt &&
       idxAng <= 120 &&
       isCurled(midAng, 12, 10) &&
       ringCurled &&
       pinkyExt &&
-      dist3(pts[4], pts[5]) >= 0.64 &&
-      dist3(pts[4], pts[17]) >= 0.80
+      dist3(pts[4], pts[5]) >= 0.56 &&
+      dist3(pts[4], pts[17]) >= 0.72
     );
     const enieFoldedPosture = Boolean(lspNDownPosture ||
       (ringCurled && pinkyCurled && !indexExtendedStraight && !middleExtendedStraight &&
@@ -1403,6 +1484,12 @@
       enieFoldedPosture,
       lspUHornsPosture,
       yThumbPinkyPosture,
+      cArcPosture,
+      oPinchPosture,
+      thumbAbductedL,
+      indexRealDown,
+      middleRealDown,
+      ringRealDown,
       indexLateral,
       middleLateral,
       pointingDownIndex,
@@ -1421,23 +1508,25 @@
 
   function isStaticCandidateCoherent(label, geom, pts = null) {
     if (!label) return false;
-    if (label === 'M') return Boolean(geom.lspMDownPosture ||
-      ((geom.straightExtendedCount || 0) < 2 && !(geom.indexExt && geom.middleExt)));
-    if (label === 'N') return Boolean(geom.lspNDownPosture ||
-      ((geom.straightExtendedCount || 0) < 2 && !(geom.indexExt && geom.middleExt)));
-    if (['A', 'E', 'O', 'S', 'T'].includes(label)) {
+    if (label === 'M') return Boolean(geom.lspMDownPosture);
+    if (label === 'N') return Boolean(geom.lspNDownPosture);
+    if (label === 'O') return Boolean(geom.oPinchPosture);
+    if (['A', 'E', 'S', 'T'].includes(label)) {
       return (geom.straightExtendedCount || 0) < 2 && !(geom.indexExt && geom.middleExt);
     }
     if (label === 'B') return Boolean(geom.indexExt && geom.middleExt && geom.ringExt && geom.pinkyExt);
     if (label === 'W') return Boolean(geom.indexExt && geom.middleExt && geom.ringExt && !geom.pinkyExt &&
       !geom.lspMDownPosture && !geom.pointingDownIndex);
     if (label === 'F') return Boolean(!geom.indexExt && geom.middleExt && geom.ringExt && geom.pinkyExt);
-    if (label === 'L' || label === 'D') return Boolean(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt &&
-      !geom.pointingDownIndex && !geom.indexLateral);
+    if (label === 'L') return Boolean(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt &&
+      !geom.pointingDownIndex && !geom.indexLateral && geom.thumbAbductedL);
+    if (label === 'D') return Boolean(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt &&
+      !geom.pointingDownIndex && !geom.indexLateral && !geom.thumbAbductedL);
     if (label === 'V' || label === 'R' || label === 'K') return Boolean(geom.indexExt && geom.middleExt && !geom.ringExt && !geom.pinkyExt &&
       !geom.pointingDownIndex && !geom.pointingDownMiddle && !(geom.indexLateral && geom.middleLateral));
     if (label === 'U') return Boolean(geom.lspUHornsPosture);
-    if (label === 'Y') return Boolean(geom.pinkyExt && !geom.indexExt && !geom.middleExt && !geom.ringExt && geom.yThumbPinkyPosture);
+    if (label === 'Y') return Boolean(geom.pinkyExt && !geom.indexExt && !geom.middleExt && !geom.ringExt &&
+      (geom.yThumbPinkyPosture || (pts && dist3(pts[4], pts[5]) >= 0.52)));
     if (label === 'I') return Boolean(geom.pinkyExt && !geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.yThumbPinkyPosture);
     if (label === 'P') return Boolean(geom.pointingDownTwoFingers);
     if (label === 'Q') return Boolean(geom.pointingDownIndexThumb);
@@ -1445,9 +1534,9 @@
       geom.indexLateral && geom.middleLateral);
     if (label === 'G') return Boolean(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt && geom.indexLateral);
     if (label === 'C') {
-      return (geom.straightExtendedCount || 0) < 3 &&
+      return (geom.cArcPosture || false) && (geom.straightExtendedCount || 0) < 3 &&
         !(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt) &&
-        !geom.lspUHornsPosture && !geom.lspMDownPosture && !geom.lspNDownPosture && !geom.pointingDownIndex;
+        !geom.lspUHornsPosture && !geom.lspMDownPosture && !geom.lspNDownPosture;
     }
     if (label === 'X') {
       return !geom.middleExt && !geom.ringExt && !geom.pinkyExt && (geom.straightExtendedCount || 0) < 2 &&
@@ -1491,22 +1580,31 @@
     if (featureMode === 'angles_16d') {
       const priorityGeometry = new Set([
         'letra_b', 'letra_f', 'letra_l', 'letra_w', 'letra_u', 'letra_y', 'letra_i', 'letra_d',
-        'letra_v', 'letra_r', 'letra_k', 'letra_g', 'letra_h', 'letra_m', 'letra_n', 'letra_p', 'letra_q'
+        'letra_v', 'letra_r', 'letra_k', 'letra_g', 'letra_h', 'letra_m', 'letra_n', 'letra_p', 'letra_q',
+        'letra_c', 'letra_o'
       ]);
       const bestCoherent = isStaticCandidateCoherent(best.label, geom, pts);
       const geoCoherent = isStaticCandidateCoherent(geoLetter, geom, pts);
       const geometryException = Boolean(
-        (geom.lspUHornsPosture && geoLetter === 'U') ||
-        (geom.lspMDownPosture && geoLetter === 'M') ||
-        (geom.lspNDownPosture && geoLetter === 'N') ||
+        (geom.lspUHornsPosture && geoLetter === 'U' && ['U', 'V', 'R', 'K'].includes(best.label)) ||
+        ((geom.lspMDownPosture || geom.lspNDownPosture || geom.pointingDownTwoFingers) &&
+          ['M', 'N', 'P', 'Q'].includes(geoLetter) && ['M', 'N', 'P', 'Q'].includes(best.label)) ||
+        (geom.thumbAbductedL && geoLetter === 'L' && best.label === 'D') ||
+        (!geom.thumbAbductedL && geoLetter === 'D' && best.label === 'L') ||
         (geom.yThumbPinkyPosture && geoLetter === 'Y' && best.label === 'I') ||
-        (geom.indexLateral && geom.middleLateral && geoLetter === 'H' && best.label === 'V')
+        (geom.indexLateral && geom.middleLateral && geoLetter === 'H' && best.label === 'V') ||
+        ((geom.cArcPosture && geoLetter === 'C' && best.label === 'O') ||
+          (geom.oPinchPosture && geoLetter === 'O' && best.label === 'C'))
       );
       if (
         priorityGeometry.has(geometricId) && geoCoherent &&
         (!bestCoherent || (best.label !== geoLetter && best.score < 0.58) || geometryException)
       ) {
-        return { label: geoLetter, score: Math.max((geom.lspMDownPosture || geom.lspNDownPosture) ? 0.78 : 0.82, best.score), refined: best.label !== geoLetter };
+        return {
+          label: geoLetter,
+          score: bestCoherent ? best.score : Math.max((geom.lspMDownPosture || geom.lspNDownPosture) ? 0.78 : 0.82, best.score),
+          refined: best.label !== geoLetter
+        };
       }
       const closedVowels = ['A', 'E', 'O', 'S', 'T'];
       if (closedVowels.includes(best.label) && best.score >= 0.55 && bestCoherent) {
@@ -2045,7 +2143,7 @@
     const wristDispNorm = Math.hypot(maxX - minX, maxY - minY);
     const wristDispPalms = wristDispNorm / avgPalm;
     const elbowDelta = minElbow !== Infinity && maxElbow !== -Infinity ? maxElbow - minElbow : 0;
-    return wristDispPalms >= 0.90 || wristDispNorm >= 0.24 || elbowDelta >= 28;
+    return wristDispPalms >= 0.90 || wristDispNorm >= 0.24 || (elbowDelta >= 48 && wristDispNorm >= 0.16);
   }
 
   function composeSentence(tokens, expression = 'neutro') {
@@ -2133,6 +2231,8 @@
     extractDynamicFrameFeatures,
     computeDynamicSequenceMotion,
     smoothLandmarksEMA,
+    createOneEuroFilter,
+    smoothLandmarksOneEuro,
     canonicalizeHand3D,
     computePalmNormalUnit,
     extractHand16Angles,

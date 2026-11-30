@@ -5273,3 +5273,140 @@ html[data-contrast="high"] .console-mobile-hint {
   border-color: var(--color-border);
   color: var(--color-text);
 }
+
+@media (max-width: 767px) {
+  .console-video-frame {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    display: block;
+    overflow: hidden;
+  }
+
+  .console-video-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 18%;
+  }
+
+  .console-pip-box {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    width: 108px;
+    max-width: 34%;
+    border: 1.5px solid rgba(255, 255, 255, 0.75);
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  }
+
+  .console-pip-header {
+    padding: 3px 6px;
+    gap: 4px;
+    font-size: 10.5px;
+    line-height: 1.1;
+  }
+
+  .console-pip-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .console-pip-toggle {
+    padding: 2px 5px;
+    font-size: 10px;
+    min-height: 22px;
+  }
+
+  .console-pip-preview {
+    height: 62px;
+  }
+
+  .console-pip-preview img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 15%;
+  }
+
+  .console-pip-box.is-minimized {
+    width: auto;
+    max-width: 46%;
+  }
+
+  .console-pip-box.is-minimized .console-pip-preview {
+    display: none;
+  }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .console-video-frame {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    display: block;
+    overflow: hidden;
+    max-height: 54dvh;
+    width: min(100%, calc(54dvh * 16 / 9));
+    margin-inline: auto;
+  }
+
+  .console-video-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 18%;
+  }
+
+  .console-pip-box {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    width: 108px;
+    max-width: 34%;
+    border: 1.5px solid rgba(255, 255, 255, 0.75);
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  }
+
+  .console-pip-header {
+    padding: 3px 6px;
+    gap: 4px;
+    font-size: 10.5px;
+    line-height: 1.1;
+  }
+
+  .console-pip-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .console-pip-toggle {
+    padding: 2px 5px;
+    font-size: 10px;
+    min-height: 22px;
+  }
+
+  .console-pip-preview {
+    height: 48px;
+  }
+
+  .console-pip-preview img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 15%;
+  }
+
+  .console-pip-box.is-minimized {
+    width: auto;
+    max-width: 46%;
+  }
+
+  .console-pip-box.is-minimized .console-pip-preview {
+    display: none;
+  }
+}

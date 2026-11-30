@@ -648,18 +648,13 @@
       id = 'letra_q';
     }
 
-    if (!id && M && R && K && !I && pinchThumbIndex < 0.38) {
+    if (!id) {
+    if (M && R && K && !I && pinchThumbIndex < 0.38) {
       id = 'letra_f';
     } else if (I && M && R && K) {
       const avgGap = (rel(8, 12) + rel(12, 16) + rel(16, 20)) / 3;
       const thumbAcrossPalm = thumbToRingMcp < 0.70 || thumbToMiddleMcp < 0.60 || thumbToIndexMcp < 0.56;
       id = thumbAcrossPalm && avgGap < 0.30 ? 'letra_b' : 'palma';
-    } else if (!id && I && M && R && !K && indexDown && middleDown && ringDown) {
-      id = 'letra_m';
-    } else if (!id && I && M && !R && !K && indexDown && middleDown) {
-      id = rel(4, 10) < 0.52 || rel(8, 12) > 0.34 ? 'letra_p' : 'letra_n';
-    } else if (!id && I && !M && !R && !K && indexDown) {
-      id = 'letra_q';
     } else if (!id && I && M && !R && !K && indexLateral && middleLateral) {
       id = 'letra_h';
     } else if (!id && I && M && !R && !K) {
@@ -670,9 +665,7 @@
           ((W[9].z || 0) - (W[5].z || 0)) * ((W[12].z || 0) - (W[8].z || 0))) /
         (palmW * palmW);
       const zCross = Math.abs((W[8].z || 0) - (W[12].z || 0)) / palmW > 0.14 && tipGapIM < 0.22;
-      if (!noDownFingers && indexDown && middleDown) {
-        id = rel(4, 10) < 0.52 || tipGapIM > 0.34 ? 'letra_p' : 'letra_n';
-      } else if (noDownFingers && (latDot <= 0 || zCross)) id = 'letra_r';
+      if (noDownFingers && (latDot <= 0 || zCross)) id = 'letra_r';
       else if (noDownFingers && tipGapIM >= 0.28 && thumbToMiddlePip < 0.50 && thumbToMiddleMcp < 0.56) id = 'letra_k';
       else if (noDownFingers) id = 'letra_v';
     } else if (I && !M && !R && K) {
@@ -709,6 +702,7 @@
       } else {
         id = 'puno';
       }
+    }
     }
 
     return { id, fingers, palm };
@@ -1315,10 +1309,11 @@
       (ringExtendedStraight ? 1 : 0) +
       (pinkyExtendedStraight ? 1 : 0);
 
-    const ringCurled = ringAng <= 125 && dist3(pts[16], pts[0]) <= dist3(pts[14], pts[0]) * 1.08;
-    const pinkyCurled = pinkyAng <= 125 && dist3(pts[20], pts[0]) <= dist3(pts[18], pts[0]) * 1.08;
+    const isCurled = (ang, tipIdx, pipIdx) => ang <= 125 && dist3(pts[tipIdx], pts[0]) <= dist3(pts[pipIdx], pts[0]) * 1.08;
+    const ringCurled = isCurled(ringAng, 16, 14);
+    const pinkyCurled = isCurled(pinkyAng, 20, 18);
     const middleStrictCurled = midAng <= 108 && dist3(pts[12], pts[0]) <= dist3(pts[10], pts[0]) * 1.07;
-    const indexCurled = idxAng <= 125 && dist3(pts[8], pts[0]) <= dist3(pts[6], pts[0]) * 1.08;
+    const indexCurled = isCurled(idxAng, 8, 6);
     const indexOnlyExtended = (
       idxAng >= 145 &&
       idxDistalAng >= 140 &&
@@ -1383,7 +1378,7 @@
     const yThumbPinkyPosture = (
       !indexExt &&
       idxAng <= 120 &&
-      middleCurledCheck(midAng, pts) &&
+      isCurled(midAng, 12, 10) &&
       ringCurled &&
       pinkyExt &&
       dist3(pts[4], pts[5]) >= 0.64 &&
@@ -1399,7 +1394,7 @@
       ringExt,
       pinkyExt,
       indexOnlyExtended,
-      pinkyOnlyExtended: pinkyExt && indexCurled && middleCurledCheck(midAng, pts) && ringCurled,
+      pinkyOnlyExtended: pinkyExt && indexCurled && isCurled(midAng, 12, 10) && ringCurled,
       ringPinkyCurled: ringCurled && pinkyCurled,
       middleStrictCurled,
       middleFoldedWithRing,
@@ -1422,10 +1417,6 @@
       knuckleSpan,
       latDot
     };
-  }
-
-  function middleCurledCheck(midAng, pts) {
-    return midAng <= 125 && dist3(pts[12], pts[0]) <= dist3(pts[10], pts[0]) * 1.08;
   }
 
   function isStaticCandidateCoherent(label, geom, pts = null) {
@@ -1640,9 +1631,7 @@
     if (!isStaticCandidateCoherent(best.label, geom, pts)) {
       const nextValid = pickNextCoherentCandidate(topCandidates, geom, pts, 0.30);
       if (nextValid) return nextValid;
-      if (knownLabels && geometricId && Object.prototype.hasOwnProperty.call(GESTURE_BY_ID, geometricId)) {
-        const geoEntry = GESTURE_BY_ID[geometricId];
-        const geoLetter = geoEntry && geoEntry.kind === 'letter' ? geoEntry.letter : null;
+      if (knownLabels && geoEntry && geoEntry.kind === 'letter') {
         if (geoLetter && isStaticCandidateCoherent(geoLetter, geom, pts)) {
           return { label: geoLetter, score: 0.78, refined: true };
         }
@@ -1651,9 +1640,7 @@
     }
 
     // 7. Respaldo geométrico cuando falten consonantes en metadata.labels
-    if (knownLabels && geometricId && Object.prototype.hasOwnProperty.call(GESTURE_BY_ID, geometricId)) {
-      const geoEntry = GESTURE_BY_ID[geometricId];
-      const geoLetter = geoEntry && geoEntry.kind === 'letter' ? geoEntry.letter : null;
+    if (knownLabels && geoEntry && geoEntry.kind === 'letter') {
       if (geoLetter && !knownLabels.has(geoLetter)) {
         const orthogonalConsonants = new Set(['B', 'D', 'F', 'K', 'L', 'R', 'V', 'W', 'Y']);
         if (orthogonalConsonants.has(geoLetter)) {

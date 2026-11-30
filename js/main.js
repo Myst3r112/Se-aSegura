@@ -235,8 +235,7 @@
 
   const CHANNEL_INFO = {
     lsp: { badge: 'Intérprete LSP', meta: 'LSP HD', receipt: 'Lengua de Señas Peruana', oneTap: 'Lengua de Señas Peruana' },
-    camara: { badge: 'Cámara IA y Texto', meta: 'Cámara IA / Texto', receipt: 'Cámara IA y Texto', oneTap: 'Cámara IA y Texto' },
-    texto: { badge: 'Texto / Lectura', meta: 'Texto/Lectura', receipt: 'Texto / Lectura', oneTap: 'Texto / Lectura' }
+    camara: { badge: 'Cámara IA y Texto', meta: 'Cámara IA / Texto', receipt: 'Cámara IA y Texto', oneTap: 'Cámara IA y Texto' }
   };
 
   const receiptRegistry = new Map([
@@ -681,8 +680,6 @@
     const procedureCustomInput = $('sim-procedure-custom');
     const simMainGrid = $('sim-main-grid');
 
-    const textModeCard = $('sim-textmode-card');
-    const textSwitchBtns = document.querySelectorAll('[data-switch-channel]');
     const videoStage = $('sim-video-stage');
     const videoBadgesRow = $('sim-video-badges');
     const callControls = $('sim-call-controls');
@@ -816,18 +813,42 @@
       }
     }
 
+    function setNetworkIndicatorState(offline, label) {
+      if (simNetworkStatus) simNetworkStatus.classList.toggle('is-offline', offline);
+      if (simNetworkLabel) simNetworkLabel.textContent = label;
+      if (consoleNetworkLabel) consoleNetworkLabel.textContent = label;
+      if (headerNetworkPill) {
+        headerNetworkPill.classList.toggle('is-offline', offline);
+        const span = headerNetworkPill.querySelector('span');
+        if (span) span.textContent = label;
+      }
+    }
+
     function restoreNetworkIndicators() {
       state.outageActive = false;
       if (btnOutage) btnOutage.disabled = false;
-      if (simNetworkStatus) simNetworkStatus.classList.remove('is-offline');
-      if (simNetworkLabel) simNetworkLabel.textContent = 'Red Operativa';
-      if (consoleNetworkLabel) consoleNetworkLabel.textContent = 'Red Operativa';
-      if (headerNetworkPill) {
-        headerNetworkPill.classList.remove('is-offline');
-        const span = headerNetworkPill.querySelector('span');
-        if (span) span.textContent = 'Red Operativa';
-      }
+      setNetworkIndicatorState(false, 'Red Operativa');
       if (contingencyBanner) contingencyBanner.hidden = true;
+    }
+
+    function copyTextWithFeedback(button, text, copiedLabel, defaultLabel, timerKey) {
+      if (!button) return;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+      button.textContent = copiedLabel;
+      if (timers[timerKey]) clearTimeout(timers[timerKey]);
+      timers[timerKey] = setTimeout(() => {
+        timers[timerKey] = null;
+        button.textContent = defaultLabel;
+      }, 1800);
+    }
+
+    function parseCurrencyAmount(raw) {
+      const cleaned = String(raw || '').replace(/^\s*s\s*\/?\s*/i, '').replace(/\s+/g, '').replace(',', '.');
+      const amount = Number(cleaned);
+      if (!/^\d+(\.\d+)?$/.test(cleaned) || !Number.isFinite(amount) || amount < 0) return null;
+      return `S/ ${amount.toFixed(2)}`;
     }
 
     function clearAllSessionTimers() {
@@ -858,13 +879,7 @@
     }
 
     function enterOperateScreen({ focusTarget = true } = {}) {
-      const unifiedVentanilla = appWelcome && appOperate;
-      if (unifiedVentanilla) {
-        appWelcome.hidden = false;
-        appOperate.hidden = false;
-      } else if (appWelcome) {
-        appWelcome.hidden = true;
-      }
+      if (appWelcome) appWelcome.hidden = false;
       if (appOperate) {
         appOperate.hidden = false;
         if (focusTarget) appOperate.focus({ preventScroll: true });
@@ -872,7 +887,6 @@
     }
 
     function enterWelcomeScreen() {
-      if (appOperate && !(appWelcome && appOperate)) appOperate.hidden = true;
       if (appWelcome) appWelcome.hidden = false;
     }
 
@@ -1019,6 +1033,14 @@
       updateInterpreterCaption();
     }
 
+    function isLspCallActive() {
+      return state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+    }
+
+    function canFinishAttention() {
+      return isLspCallActive() || (state.channel === 'camara' && (state.sessionActive || state.chatMessages.length > 1));
+    }
+
     function syncMicControlsUI() {
       syncCallControlsAvailability();
       if (btnMic) {
@@ -1028,7 +1050,7 @@
         btnMic.title = state.micMuted ? 'Micrófono silenciado' : 'Micrófono activo';
       }
       if (controlsNote) {
-        const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+        const lspCallActive = isLspCallActive();
         controlsNote.textContent = !lspCallActive
           ? 'Sin llamada en curso · Pulsa “Iniciar Atención” para conectar'
           : state.micMuted
@@ -1039,8 +1061,8 @@
     }
 
     function syncCallControlsAvailability() {
-      const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
-      const canFinish = lspCallActive || (state.channel === 'camara' && (state.sessionActive || state.chatMessages.length > 1));
+      const lspCallActive = isLspCallActive();
+      const canFinish = canFinishAttention();
       [btnHangup, btnMic, btnCamera, btnSwitch, btnToggleTurn, btnOutage].forEach((el) => {
         if (!el) return;
         el.disabled = !lspCallActive;
@@ -1112,7 +1134,6 @@
     }
 
     function updateSessionMeta() {
-      if (!sessionMeta) return;
       const channelLabel = (CHANNEL_INFO[state.channel] || CHANNEL_INFO.lsp).meta;
       const statusLabel = state.emergencyActive
         ? 'EMERGENCIA PRIORITARIA (<30 s)'
@@ -1121,7 +1142,7 @@
           : state.sessionActive
             ? 'Atención en curso'
             : 'Sesión lista para iniciar';
-      sessionMeta.textContent = `Sin login · ${statusLabel} · ${getEffectiveSector()} (${channelLabel})`;
+      if (sessionMeta) sessionMeta.textContent = `Sin login · ${statusLabel} · ${getEffectiveSector()} (${channelLabel})`;
       syncMicControlsUI();
       renderSensitiveData();
     }
@@ -1161,7 +1182,6 @@
         renderChat();
       }
       updateSessionMeta();
-      syncCallControlsAvailability();
     }
 
     function getVisibleSensitiveFields() {
@@ -1306,7 +1326,7 @@
       if (consoleInterpreterState) consoleInterpreterState.textContent = statusLabel;
     }
 
-    function cancelConnecting() {
+    function cancelConnecting({ syncUI = true } = {}) {
       if (timers.connectingTimer) {
         clearTimeout(timers.connectingTimer);
         timers.connectingTimer = null;
@@ -1316,13 +1336,15 @@
         timers.connectingStepTimer = null;
       }
       state.connecting = false;
-      syncCallControlsAvailability();
       if (connectingOverlay) connectingOverlay.hidden = true;
-      updateOneTapButton();
-      updateLiveBadge();
-      updateStepsGuide();
-      syncChannelContextUI();
-      updateInterpreterCaption();
+      if (syncUI) {
+        syncCallControlsAvailability();
+        updateOneTapButton();
+        updateLiveBadge();
+        updateStepsGuide();
+        syncChannelContextUI();
+        updateInterpreterCaption();
+      }
     }
 
     function scrollToActiveChannel(focusInput = false) {
@@ -1330,8 +1352,6 @@
         if (focusInput && state.channel === 'camara') {
           const btnVisionStart = $('btn-vision-start');
           if (btnVisionStart && !btnVisionStart.disabled) btnVisionStart.focus({ preventScroll: true });
-        } else if (focusInput && state.channel === 'texto' && chatInput) {
-          chatInput.focus({ preventScroll: true });
         }
         return;
       }
@@ -1341,9 +1361,6 @@
           const btnVisionStart = $('btn-vision-start');
           if (btnVisionStart && !btnVisionStart.disabled) btnVisionStart.focus({ preventScroll: true });
         }
-      } else if (state.channel === 'texto') {
-        if (textModeCard) textModeCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        if (focusInput && chatInput) chatInput.focus({ preventScroll: true });
       } else if (videoStage) {
         videoStage.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
@@ -1359,13 +1376,9 @@
       }
       if (!CHANNEL_INFO[ch]) return;
       const previous = state.channel;
-      if (ch !== 'lsp' && state.emergencyActive) deactivateEmergency();
-      if (ch !== 'lsp' && state.connecting) cancelConnecting();
+      if (ch !== 'lsp' && state.emergencyActive) deactivateEmergency({ syncUI: false });
+      if (ch !== 'lsp' && state.connecting) cancelConnecting({ syncUI: false });
       state.channel = ch;
-      renderSensitiveData();
-      syncCallControlsAvailability();
-      syncMicControlsUI();
-
       channelChips.forEach((btn) => {
         const active = btn.dataset.channel === ch;
         btn.classList.toggle('is-active', active);
@@ -1385,7 +1398,9 @@
       if (channelBadgeText) channelBadgeText.textContent = `Canal activo: ${CHANNEL_INFO[ch].badge}`;
 
       syncChannelContextUI();
-      syncCallControlsAvailability();
+      updateOneTapButton();
+      updateLiveBadge();
+      updateStepsGuide();
       updateInterpreterCaption();
 
       document.dispatchEvent(new CustomEvent('senasegura:channelchange', {
@@ -1405,8 +1420,6 @@
       state.sensitiveFields = config.dataFields.map((f) => ({ ...f }));
       closeSensitiveEditForm(false);
       closeConsoleProcedureForm(false);
-      renderSensitiveData();
-
       if (procedureCustomWrap) procedureCustomWrap.hidden = true;
       if (procedureCustomInput) procedureCustomInput.value = '';
       if (procedureSelect) {
@@ -1430,8 +1443,6 @@
           quickTemplatesBox.appendChild(btn);
         });
       }
-      renderSensitiveData();
-
       state.chatMessages = [
         {
           sender: 'Personal de ventanilla',
@@ -1439,7 +1450,6 @@
           text: config.prompt
         }
       ];
-      renderChat();
       syncChannelContextUI();
       updateLiveBadge();
       updateOneTapButton();
@@ -1447,7 +1457,7 @@
       updateInterpreterCaption();
     }
 
-    function deactivateEmergency() {
+    function deactivateEmergency({ syncUI = true } = {}) {
       state.emergencyActive = false;
       state.emergencyType = null;
       state.selectedCrisis = null;
@@ -1470,12 +1480,13 @@
       });
       updateConsolePriorityContext();
       updateCriticalBanner();
-      renderSensitiveData();
-      updateOneTapButton();
-      updateLiveBadge();
-      updateStepsGuide();
-      syncChannelContextUI();
-      updateInterpreterCaption();
+      if (syncUI) {
+        updateOneTapButton();
+        updateLiveBadge();
+        updateStepsGuide();
+        syncChannelContextUI();
+        updateInterpreterCaption();
+      }
     }
 
     function activateEmergency() {
@@ -1486,7 +1497,6 @@
 
       state.emergencyActive = true;
       state.sessionActive = true;
-      renderSensitiveData();
       state.criticalAlertActive = true;
       state.criticalAccepted = false;
 
@@ -1636,7 +1646,6 @@
           }
 
           state.connecting = true;
-          syncCallControlsAvailability();
           if (connectingCountdown) connectingCountdown.textContent = 'Conectando en 2 s…';
           if (connectingOverlay) connectingOverlay.hidden = false;
           updateOneTapButton();
@@ -1689,13 +1698,6 @@
       channelChips.forEach((chip) => {
         chip.addEventListener('click', () => setChannel(chip.dataset.channel));
       });
-      textSwitchBtns.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const target = btn.dataset.switchChannel;
-          if (target) setChannel(target);
-        });
-      });
-
       sectorChips.forEach((chip) => {
         chip.addEventListener('click', () => {
           sectorChips.forEach((btn) => {
@@ -1720,7 +1722,6 @@
             procedureCustomInput.value = '';
           }
           if (consoleProcedureVal) consoleProcedureVal.textContent = getEffectiveProcedure();
-          renderSensitiveData();
           updateSessionMeta();
         });
       }
@@ -1730,14 +1731,13 @@
           state.customProcedure = procedureCustomInput.value;
           state.consoleProcedureOverride = null;
           if (consoleProcedureVal) consoleProcedureVal.textContent = getEffectiveProcedure();
-          renderSensitiveData();
           updateSessionMeta();
         });
       }
 
       if (btnToggleTurn) {
         btnToggleTurn.addEventListener('click', () => {
-          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          const lspCallActive = isLspCallActive();
           if (!lspCallActive) return;
           state.turnDirection = state.turnDirection === 'lsp' ? 'funcionario' : 'lsp';
           updateTurnLabels();
@@ -1745,7 +1745,7 @@
       }
       if (btnMic) {
         btnMic.addEventListener('click', () => {
-          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          const lspCallActive = isLspCallActive();
           if (!lspCallActive) return;
           state.micMuted = !state.micMuted;
           syncMicControlsUI();
@@ -1753,7 +1753,7 @@
       }
       if (btnCamera) {
         btnCamera.addEventListener('click', () => {
-          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          const lspCallActive = isLspCallActive();
           if (!lspCallActive) return;
           state.cameraOff = !state.cameraOff;
           btnCamera.setAttribute('aria-pressed', String(state.cameraOff));
@@ -1762,7 +1762,7 @@
       }
       if (btnSwitch) {
         btnSwitch.addEventListener('click', () => {
-          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          const lspCallActive = isLspCallActive();
           if (!lspCallActive) return;
           state.cameraAngle =
             state.cameraAngle === 'Frontal · Intérprete LSP'
@@ -1777,20 +1777,13 @@
 
       if (btnOutage) {
         btnOutage.addEventListener('click', () => {
-          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          const lspCallActive = isLspCallActive();
           if (!lspCallActive) return;
           if (state.outageActive) return;
           state.outageActive = true;
           btnOutage.disabled = true;
 
-          if (simNetworkStatus) simNetworkStatus.classList.add('is-offline');
-          if (simNetworkLabel) simNetworkLabel.textContent = 'Reconectando…';
-          if (consoleNetworkLabel) consoleNetworkLabel.textContent = 'Reconectando…';
-          if (headerNetworkPill) {
-            headerNetworkPill.classList.add('is-offline');
-            const span = headerNetworkPill.querySelector('span');
-            if (span) span.textContent = 'Reconectando…';
-          }
+          setNetworkIndicatorState(true, 'Reconectando…');
           if (contingencyBanner) contingencyBanner.hidden = false;
           if (contingencyMsg) {
             contingencyMsg.textContent = 'Microcorte de red detectado. Reconectando canal seguro sin perder el historial…';
@@ -1800,14 +1793,7 @@
             timers.outageTimer1 = null;
             state.outageActive = false;
             syncCallControlsAvailability();
-            if (simNetworkStatus) simNetworkStatus.classList.remove('is-offline');
-            if (simNetworkLabel) simNetworkLabel.textContent = 'Red Operativa';
-            if (consoleNetworkLabel) consoleNetworkLabel.textContent = 'Red Operativa';
-            if (headerNetworkPill) {
-              headerNetworkPill.classList.remove('is-offline');
-              const span = headerNetworkPill.querySelector('span');
-              if (span) span.textContent = 'Red Operativa';
-            }
+            setNetworkIndicatorState(false, 'Red Operativa');
             if (contingencyMsg) {
               contingencyMsg.textContent = 'Conexión restablecida en modo operativo. Historial intacto.';
             }
@@ -1851,15 +1837,7 @@
       if (btnCopyData) {
         btnCopyData.addEventListener('click', () => {
           const textToCopy = getVisibleSensitiveFields().map((f) => `${f.label}: ${f.value}`).join(' | ');
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            navigator.clipboard.writeText(textToCopy).catch(() => {});
-          }
-          btnCopyData.textContent = '¡Datos copiados!';
-          if (timers.copyDataTimer) clearTimeout(timers.copyDataTimer);
-          timers.copyDataTimer = setTimeout(() => {
-            timers.copyDataTimer = null;
-            btnCopyData.textContent = 'Copiar datos';
-          }, 1800);
+          copyTextWithFeedback(btnCopyData, textToCopy, '¡Datos copiados!', 'Copiar datos', 'copyDataTimer');
         });
       }
 
@@ -1904,12 +1882,11 @@
           const raw = editField1.value.trim();
           let errorMsg = '';
           if (field.isAmount && raw) {
-            const cleaned = raw.replace(/^\s*s\s*\/?\s*/i, '').replace(/\s+/g, '').replace(',', '.');
-            const amount = Number(cleaned);
-            if (!/^\d+(\.\d+)?$/.test(cleaned) || !Number.isFinite(amount) || amount < 0) {
+            const amount = parseCurrencyAmount(raw);
+            if (!amount) {
               errorMsg = 'Ingresa un monto numérico válido (ej. 150.00).';
             } else {
-              field.value = `S/ ${amount.toFixed(2)}`;
+              field.value = amount;
             }
           } else if (raw) {
             const digits = raw.replace(/\D/g, '').slice(0, 8);
@@ -2099,12 +2076,11 @@
           let errorMsg = '';
           if (field.isAmount) {
             if (raw) {
-              const cleaned = raw.replace(/^\s*s\s*\/?\s*/i, '').replace(/\s+/g, '').replace(',', '.');
-              const num = Number(cleaned);
-              if (!/^\d+(\.\d+)?$/.test(cleaned) || !Number.isFinite(num) || num < 0) {
+              const amount = parseCurrencyAmount(raw);
+              if (!amount) {
                 errorMsg = 'Ingresa un monto numérico válido (ej. 150.00).';
               } else {
-                field.value = `S/ ${num.toFixed(2)}`;
+                field.value = amount;
               }
             }
           } else if (raw) {
@@ -2417,13 +2393,12 @@
       }
 
       if (btnHangup) btnHangup.addEventListener('click', () => {
-        const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+        const lspCallActive = isLspCallActive();
         if (!lspCallActive) return;
         finishAttentionAndPurge(btnHangup);
       });
       if (btnFinishSession) btnFinishSession.addEventListener('click', () => {
-        const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
-        const canFinish = lspCallActive || (state.channel === 'camara' && (state.sessionActive || state.chatMessages.length > 1));
+        const canFinish = canFinishAttention();
         if (!canFinish) return;
         finishAttentionAndPurge(btnFinishSession);
       });
@@ -2599,19 +2574,7 @@
       if (btnCopyClosureCode) {
         btnCopyClosureCode.addEventListener('click', () => {
           const codeText = state.lastReceiptCode || '';
-          const confirmCopied = () => {
-            btnCopyClosureCode.textContent = '¡Código copiado!';
-            if (timers.copyCodeTimer) clearTimeout(timers.copyCodeTimer);
-            timers.copyCodeTimer = setTimeout(() => {
-              btnCopyClosureCode.textContent = 'Copiar código';
-              timers.copyCodeTimer = null;
-            }, 1800);
-          };
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            navigator.clipboard.writeText(codeText).then(confirmCopied).catch(confirmCopied);
-          } else {
-            confirmCopied();
-          }
+          copyTextWithFeedback(btnCopyClosureCode, codeText, '¡Código copiado!', 'Copiar código', 'copyCodeTimer');
         });
       }
 
@@ -2646,7 +2609,6 @@
     updateSectorContext('Banco');
     updateTurnLabels();
     syncMicControlsUI();
-    syncCallControlsAvailability();
     setInterpreterStatus('Disponible');
     setChannel(state.channel);
     updateLiveBadge();
@@ -2715,9 +2677,13 @@
       }
     }
 
+    function normalizeReceiptCode(raw) {
+      const code = String(raw || '').trim().toUpperCase();
+      return /^\d{8}$/.test(code) || code === '84920' ? `SEG-${code}` : code;
+    }
+
     function verifyReceiptCode(rawInput, urlParams = null) {
-      let raw = String(rawInput || '').trim().toUpperCase();
-      if (/^\d{8}$/.test(raw) || raw === '84920') raw = `SEG-${raw}`;
+      const raw = normalizeReceiptCode(rawInput);
 
       const stored = receiptRegistry.get(raw);
       const isEightDigitPattern = /^SEG-\d{8}$/.test(raw);
@@ -2792,10 +2758,7 @@
     const queryParams = new URLSearchParams(window.location.search);
     const queryCode = queryParams.get('verificar');
     if (queryCode && queryCode.trim()) {
-      let normalizedQuery = queryCode.trim().toUpperCase();
-      if (/^\d{8}$/.test(normalizedQuery) || normalizedQuery === '84920') {
-        normalizedQuery = `SEG-${normalizedQuery}`;
-      }
+      const normalizedQuery = normalizeReceiptCode(queryCode);
       if (receiptRegistry.has(normalizedQuery) || /^SEG-\d{8}$/.test(normalizedQuery)) {
         input.value = normalizedQuery;
         verifyReceiptCode(normalizedQuery, queryParams);

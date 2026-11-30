@@ -665,9 +665,6 @@
     const btnExpand = $('btn-vision-expand');
     const btnAiToggle = $('btn-vision-ai-toggle');
     const aiOffPanel = $('vision-ai-off-panel');
-    const visionActions = panel && panel.querySelector('.vision-actions');
-    const visionOutput = $('vision-output');
-    const viewToggles = panel && panel.querySelector('.vision-view-toggles');
     const chatInput = $('sim-chat-input');
     const simMainGrid = $('sim-main-grid');
     const hudEl = $('vision-hud');
@@ -904,6 +901,45 @@
       handsCountEl.setAttribute('data-count', String(safeCount));
     }
 
+    function resetGestureDetection() {
+      detection.id = null;
+      detection.since = 0;
+      detection.lastSeen = 0;
+      detection.confirmed = false;
+      detection.scoreSum = 0;
+      detection.scoreN = 0;
+      detection.meta = null;
+    }
+
+    function invalidatePolishedSentence() {
+      cancelAutoPolish();
+      polishedSentenceText = '';
+      polishedTokensSignature = '';
+    }
+
+    function getBridgeContext() {
+      const bridge = window.SenaSegura;
+      return bridge && typeof bridge.getContext === 'function' ? bridge.getContext() : {};
+    }
+
+    function getActiveProgressLabel() {
+      return cameraAiEnabled ? DEFAULT_PROGRESS_LABEL : 'Traducción IA pausada (solo video)';
+    }
+
+    async function attachStreamToVideo(mediaStream, token) {
+      stream = mediaStream;
+      video.srcObject = stream;
+      video.muted = true;
+      video.playsInline = true;
+      video.setAttribute('playsinline', '');
+      await video.play().catch((playErr) => console.warn('[Cámara IA]', playErr));
+      await waitForVideoReady();
+      if (token !== sessionToken) return false;
+      syncCanvasToVideo();
+      bindViewportSyncListeners();
+      return true;
+    }
+
     function setStatus(nextMode) {
       mode = nextMode;
       statusBox.setAttribute('data-state', nextMode);
@@ -1004,8 +1040,7 @@
       if (!baseText) return;
       const reqId = ++polishRequestId;
       const sessionAtCall = sessionToken;
-      const bridge = window.SenaSegura;
-      const ctxInfo = bridge && typeof bridge.getContext === 'function' ? bridge.getContext() : {};
+      const ctxInfo = getBridgeContext();
       geminiApi.refineLspSentence({
         tokens: snapshotTokens,
         rawText: baseText,
@@ -1049,11 +1084,9 @@
     }
 
     function resetOutput() {
-      cancelAutoPolish();
+      invalidatePolishedSentence();
       lastConfirmed = null;
       sentenceTokens = [];
-      polishedSentenceText = '';
-      polishedTokensSignature = '';
       activeSentenceExpression = 'neutro';
       latestDescriptorSnapshot = null;
       lastStaticConfirmed.label = null;
@@ -1063,18 +1096,12 @@
       sentNote.hidden = true;
       sentNote.textContent = '';
       setProgress(0);
-      if (progressLabel) progressLabel.textContent = DEFAULT_PROGRESS_LABEL;
+      if (progressLabel) progressLabel.textContent = getActiveProgressLabel();
       renderSentence();
     }
 
     function resetDetection() {
-      detection.id = null;
-      detection.since = 0;
-      detection.lastSeen = 0;
-      detection.confirmed = false;
-      detection.scoreSum = 0;
-      detection.scoreN = 0;
-      detection.meta = null;
+      resetGestureDetection();
       twoHandSettleBuffer.length = 0;
       resetDynamicCandidate();
       resetSpellCandidate();
@@ -1110,7 +1137,7 @@
       latestFaceBlendshapes = null;
       handsDownSince = null;
       setProgress(0);
-      if (progressLabel) progressLabel.textContent = DEFAULT_PROGRESS_LABEL;
+      if (progressLabel) progressLabel.textContent = getActiveProgressLabel();
     }
 
     /* ---------- Cámara, sincronización responsive y ciclo de vida ---------- */
@@ -1474,17 +1501,9 @@
           if (camResult[0].status === 'rejected') failCameraToNotice(cameraErrorMessage(camResult[0].reason));
           return;
         }
-        stream = camResult[0].value;
         try {
-          video.srcObject = stream;
-          video.muted = true;
-          video.playsInline = true;
-          video.setAttribute('playsinline', '');
-          await video.play().catch(() => {});
-          await waitForVideoReady();
-          if (token !== sessionToken) return;
-          syncCanvasToVideo();
-          bindViewportSyncListeners();
+          const attached = await attachStreamToVideo(camResult[0].value, token);
+          if (!attached) return;
           running = false;
           setStatus('live');
           if (progressLabel) progressLabel.textContent = 'Traducción IA pausada (solo video)';
@@ -1532,7 +1551,6 @@
         return;
       }
       stream = camResult.value;
-
       if (libResult.status === 'rejected') {
         console.warn('[Cámara IA]', libResult.reason);
         failCameraToNotice(modelErrorMessage(libResult.reason));
@@ -1551,19 +1569,8 @@
       }
 
       try {
-        video.srcObject = stream;
-        video.muted = true;
-        video.playsInline = true;
-        video.setAttribute('playsinline', '');
-        const readyPromise = waitForVideoReady();
-        await video.play().catch((playErr) => {
-          console.warn('[Cámara IA]', playErr);
-        });
-        await readyPromise;
-        if (token !== sessionToken) return;
-
-        syncCanvasToVideo();
-        bindViewportSyncListeners();
+        const attached = await attachStreamToVideo(camResult.value, token);
+        if (!attached) return;
         if (!cameraAiEnabled) {
           running = false;
           setStatus('live');
@@ -1982,13 +1989,7 @@
 
       if (!COMPLEMENTARY_GESTURE_IDS.has(gestureId)) {
         voteBuffer.length = 0;
-        detection.id = null;
-        detection.since = 0;
-        detection.lastSeen = 0;
-        detection.confirmed = false;
-        detection.scoreSum = 0;
-        detection.scoreN = 0;
-        detection.meta = null;
+        resetGestureDetection();
         return;
       }
 
@@ -2207,9 +2208,7 @@
               if (secondWord && secondWord !== word && secondProb >= 0.08) {
                 wordAlts.push({ label: secondWord, score: Number(secondProb.toFixed(3)) });
               }
-              cancelAutoPolish();
-              polishedSentenceText = '';
-              polishedTokensSignature = '';
+              invalidatePolishedSentence();
               sentenceTokens.push({ id: tokenId, kind: 'word', text: word, alts: wordAlts });
               lastDetectEl.textContent = `Última seña: ${word} · Confianza: ${pct}%`;
               renderSentence();
@@ -2298,10 +2297,8 @@
             text: isSpace ? ' ' : spellCandidate.label,
             label: displayChar
           };
-          cancelAutoPolish();
+          invalidatePolishedSentence();
           lastConfirmed = token;
-          polishedSentenceText = '';
-          polishedTokensSignature = '';
           const pushedToken = { id: token.id, kind: token.kind, text: token.text };
           if (!isSpace && Array.isArray(spellCandidate.alts) && spellCandidate.alts.length > 0) {
             pushedToken.alts = spellCandidate.alts.slice(0, 3);
@@ -2391,9 +2388,7 @@
           alts: [{ label, score: Number(score.toFixed(3)) }]
         });
       }
-      cancelAutoPolish();
-      polishedSentenceText = '';
-      polishedTokensSignature = '';
+      invalidatePolishedSentence();
       lastStaticConfirmed.label = null;
       lastStaticConfirmed.at = 0;
 
@@ -2460,7 +2455,6 @@
           ? tfModels.alphabet.metadata.labels
           : [];
       const staticHasFullAlphabet = alphaLabels.length >= 15;
-      const staticHasNM = alphaLabels.includes('N') || alphaLabels.includes('M');
 
       const activeIncompatible =
         latestStatic &&
@@ -2573,7 +2567,7 @@
       return { emit: false, label, score: bestProb, rawLabel: label, rawProb: bestProb };
     }
 
-    function evaluateTrajectoryGru(side, aspect, postures, now = performance.now()) {
+    function evaluateTrajectoryGru(postures, now = performance.now()) {
       const entry = tfModels && tfModels.trajectory;
       if (!entry || !entry.model || !window.tf || isTrajectoryInferring) return;
       const resampled = resampleTrajectorySequence(trajHistory, TRAJ_SEQ_LEN, now, { dzDamping: 0.35 });
@@ -3062,7 +3056,6 @@
 
       evaluateDynamicWordsTf(smoothedResults, now, handEntries.length, bio, {
         pauseWordDispatch: spellingSessionActive,
-        quickSteady,
         wideArmMotion
       });
 
@@ -3071,7 +3064,7 @@
         if (activeTf.trajectory) {
           const normalObj = pts3d ? computePalmNormalUnit(pts3d) : { x: 0, y: 0, z: 1 };
           pushTrajectoryFrame(primaryHand, rawMpSide, aspect, [normalObj.x, normalObj.y, normalObj.z], now, worldFor90);
-          evaluateTrajectoryGru(rawMpSide, aspect, curPostures, now);
+          evaluateTrajectoryGru(curPostures, now);
         }
         if (activeTf.alphabet) {
           evaluateStaticAlphabetTf(pts3d, quickSteady, now, singleHandCtx, aspect);
@@ -3278,9 +3271,7 @@
         lastAddedAt[id] = now;
         const isLetter = gesture.kind === 'letter';
         const isSpace = gesture.kind === 'space';
-        cancelAutoPolish();
-        polishedSentenceText = '';
-        polishedTokensSignature = '';
+        invalidatePolishedSentence();
         sentenceTokens.push({
           id,
           kind: isSpace ? 'space' : (isLetter ? 'letter' : 'word'),
@@ -3361,11 +3352,9 @@
       const currentSignature = getTokensSignature(tokensSnapshot);
       const alreadyPolished = Boolean(polishedSentenceText && polishedTokensSignature === currentSignature);
       const textBeforeSend = alreadyPolished ? polishedSentenceText : baseText;
-      cancelAutoPolish();
+      invalidatePolishedSentence();
 
       sentenceTokens = [];
-      polishedSentenceText = '';
-      polishedTokensSignature = '';
       activeSentenceExpression = 'neutro';
       renderSentence();
 
@@ -3386,8 +3375,7 @@
       }
 
       const tokenAtSend = sessionToken;
-      const bridge = window.SenaSegura;
-      const ctxInfo = bridge && typeof bridge.getContext === 'function' ? bridge.getContext() : {};
+      const ctxInfo = getBridgeContext();
       sentNote.textContent = 'Refinando oración LSP…';
       sentNote.hidden = false;
 
@@ -3410,9 +3398,7 @@
 
     function insertSpace() {
       if (sentenceTokens.length === 0 || sentenceTokens[sentenceTokens.length - 1].kind === 'space') return;
-      cancelAutoPolish();
-      polishedSentenceText = '';
-      polishedTokensSignature = '';
+      invalidatePolishedSentence();
       sentenceTokens.push({ id: `spell:${SPACE_TOKEN_LABEL}`, kind: 'space', text: ' ' });
       lastLetterConfirmedAt = performance.now();
       resetSpellCandidate();
@@ -3425,9 +3411,7 @@
 
     function undoLast() {
       if (sentenceTokens.length > 0) {
-        cancelAutoPolish();
-        polishedSentenceText = '';
-        polishedTokensSignature = '';
+        invalidatePolishedSentence();
         const removed = sentenceTokens.pop();
         delete lastAddedAt[removed.id];
         renderSentence();
@@ -3581,23 +3565,23 @@
 
     function scheduleSilentPreload() {
       if (window.location.protocol === 'file:' || navigator.onLine === false) {
-        setAiReadyState('fallback');
+        if (cameraAiEnabled) setAiReadyState('fallback');
         return;
       }
-      setAiReadyState('loading');
+      if (cameraAiEnabled) setAiReadyState('loading');
       const runPreload = () => {
         preloadHandle = null;
         if (window.location.protocol === 'file:' || navigator.onLine === false) {
-          setAiReadyState('fallback');
+          if (cameraAiEnabled) setAiReadyState('fallback');
           return;
         }
         loadTfModels()
           .then((models) => {
             if (!tfModels) tfModels = models;
-            setAiReadyState('ready');
+            if (cameraAiEnabled) setAiReadyState('ready');
           })
           .catch(() => {
-            setAiReadyState('fallback');
+            if (cameraAiEnabled) setAiReadyState('fallback');
           });
         getVisionEngine({ silent: true }).catch(() => {});
       };

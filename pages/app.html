@@ -9,12 +9,12 @@
   <link rel="icon" href="../favicon.ico" type="image/x-icon">
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../css/styles.css?v=38">
-  <script src="../js/qr-iso.js?v=38" defer></script>
-  <script src="../js/main.js?v=38" defer></script>
-  <script src="../js/gemini-lsp.js?v=38" defer></script>
-  <script src="../js/vision-math.js?v=38" defer></script>
-  <script src="../js/vision-ai.js?v=38" defer></script>
+  <link rel="stylesheet" href="../css/styles.css?v=39">
+  <script src="../js/qr-iso.js?v=39" defer></script>
+  <script src="../js/main.js?v=39" defer></script>
+  <script src="../js/gemini-lsp.js?v=39" defer></script>
+  <script src="../js/vision-math.js?v=39" defer></script>
+  <script src="../js/vision-ai.js?v=39" defer></script>
 </head>
 <body id="inicio" class="app-page">
   <a class="skip-link" href="#app-main">Saltar al contenido principal</a>
@@ -259,7 +259,7 @@
 
                   <div class="vision-stage" id="vision-stage">
                     <video id="vision-video" class="vision-video" autoplay playsinline muted disablepictureinpicture aria-label="Vista previa de tu cámara"></video>
-                    <canvas id="vision-canvas" class="vision-canvas" width="640" height="480" aria-hidden="true"></canvas>
+                    <canvas id="vision-canvas" class="vision-canvas" width="1280" height="720" aria-hidden="true"></canvas>
                     <div class="vision-hud" id="vision-hud" hidden aria-hidden="true">
                       <div class="vision-hud-top">
                         <span class="vision-hud-pill" id="vision-hud-framing" data-tone="ok">Encuadre óptimo</span>
@@ -353,7 +353,6 @@
 
                 <p class="interpreter-caption" id="sim-interpreter-caption" role="status" aria-live="polite">Intérprete LSP · En espera. Pulsa “Iniciar Atención” para conectar.</p>
 
-                <!-- Tarjeta amigable de Modo Texto / Lectura (sin overlay oscuro sobre foto) -->
                 <div class="video-badges-row" id="sim-video-badges">
                   <div class="status-pill">
                     <img src="../assets/icons/signal.svg" alt="" width="20" height="20" class="icon-svg icon-primary">
@@ -516,7 +515,6 @@
 
           <!-- VISTA 2: CONSOLA DEL INTÉRPRETE (Figma P8, P9, P10) -->
           <div class="sim-workspace sim-console-workspace" id="sim-view-consola" hidden role="region" aria-label="Consola del Intérprete">
-            <h1 class="visually-hidden">SeñaSegura · Modo Consola del Intérprete</h1>
             <div class="sim-top-bar">
               <div>
                 <h2 class="display-title-sm">SeñaSegura · Consola del Intérprete</h2>
@@ -582,7 +580,7 @@
                   </button>
                   <form class="sensitive-edit-form" id="console-staff-edit-form" hidden>
                     <div class="sensitive-edit-field" id="edit-group-2">
-                      <label for="edit-field-2" id="edit-label-2">Monto / Operación (Ventanilla)</label>
+                      <label for="edit-field-2" id="edit-label-2">Monto del trámite bancario (a verificar)</label>
                       <input type="text" id="edit-field-2" class="chat-input" placeholder="Ej. 150.00" autocomplete="off" maxlength="40">
                     </div>
                     <span class="field-error" id="console-staff-edit-error" role="alert" hidden></span>

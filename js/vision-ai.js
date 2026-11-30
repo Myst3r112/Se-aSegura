@@ -1145,10 +1145,8 @@
       const vw = video.videoWidth || 640;
       const vh = video.videoHeight || 480;
       if (vw <= 0 || vh <= 0) return;
-      const rawAr = vw / vh;
-      const clampedAr = vw >= vh
-        ? 16 / 9
-        : Math.min(Math.max(rawAr, 3 / 4), 1);
+      const isPortraitMobile = window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
+      const clampedAr = isPortraitMobile ? 4 / 3 : 16 / 9;
       if (stage) stage.style.setProperty('--vision-ar', clampedAr.toFixed(4));
       if (canvas.width !== vw || canvas.height !== vh) {
         canvas.width = vw;
@@ -1237,14 +1235,12 @@
         err.name = 'UnsupportedError';
         throw err;
       }
-      const isPortraitMobile = window.innerHeight > window.innerWidth && window.innerWidth <= 1024;
-      const idealWidth = isPortraitMobile ? 480 : 1280;
-      const idealHeight = isPortraitMobile ? 640 : 720;
+      const isPortraitMobile = window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
       try {
         return await navigator.mediaDevices.getUserMedia({
           video: isPortraitMobile
-            ? { facingMode: 'user', width: { ideal: idealWidth }, height: { ideal: idealHeight } }
-            : { facingMode: 'user', aspectRatio: { ideal: 16 / 9 }, width: { ideal: idealWidth }, height: { ideal: idealHeight } },
+            ? { facingMode: 'user', aspectRatio: { ideal: 4 / 3 }, width: { ideal: 640 }, height: { ideal: 480 } }
+            : { facingMode: 'user', aspectRatio: { ideal: 16 / 9 }, width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false
         });
       } catch (err) {

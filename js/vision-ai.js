@@ -47,6 +47,7 @@
     resolveMultiHandGesture,
     majorityVoteGesture,
     humanizeGloss,
+    filterPrimarySignerHands,
     assignAnatomicalHands,
     extractDynamicFrameFeatures,
     computeDynamicSequenceMotion,
@@ -113,7 +114,7 @@
     'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'Y', 'X'
   ]);
   const Z_INCOMPATIBLE_LABELS = new Set([
-    'X', 'Y', 'W', 'V', 'U', 'L', 'B', 'C', 'O', 'A', 'S', 'E', 'M', 'N', 'P', 'Q'
+    'Y', 'W', 'V', 'U', 'B', 'C', 'O', 'A', 'S', 'E', 'M', 'N', 'P', 'Q'
   ]);
   const J_INCOMPATIBLE_LABELS = new Set([
     'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Z'
@@ -2105,7 +2106,7 @@
       const meta = dynEntry.metadata || {};
       const seqLen = meta.sequenceLength || DYNAMIC_SEQ_LEN;
       const numFeat = meta.numFeatures || DYNAMIC_NUM_FEATURES;
-      const threshold = Math.min(
+      const threshold = Math.max(
         typeof meta.confidenceThreshold === 'number' ? meta.confidenceThreshold : DYNAMIC_MAX_THRESHOLD,
         DYNAMIC_MAX_THRESHOLD
       );
@@ -2557,16 +2558,26 @@
           Z_INCOMPATIBLE_LABELS.has(latestStatic.top1) &&
           latestStatic.top1Prob >= 0.45
         );
-        const zPostureOk = Boolean(postures.indexOnlyExtended && !postures.pinkyExt && !zActiveIncompatible);
-        const zGruStrong = pZ >= 0.80 && motion.zSpanX >= 0.30 * lastPalmNow && motion.zSpanY >= 0.22 * lastPalmNow;
-        const zHybridConsensus = motion.zMotionOk && pZ >= 0.35 && pStatic < 0.70;
+        const zIndexPosture = Boolean(
+          postures.indexExt &&
+          !postures.middleExt &&
+          !postures.ringExt &&
+          !postures.pinkyExt &&
+          !postures.pointingDownIndex
+        );
+        const zPostureOk = Boolean(zIndexPosture && !postures.pinkyExt && !zActiveIncompatible);
+        const zGruStrong = pZ >= 0.72 && motion.zSpanX >= 0.28 * lastPalmNow && motion.zSpanY >= 0.20 * lastPalmNow;
+        const zHybridConsensus =
+          motion.zMotionOk &&
+          pStatic < 0.85 &&
+          (pZ >= 0.18 || (motion.zSpanX >= 0.38 * lastPalmNow && motion.zSpanY >= 0.26 * lastPalmNow));
         if (zPostureOk && (zGruStrong || zHybridConsensus)) {
-          const zScore = Math.max(pZ, zGruStrong ? 0.80 : 0.72);
+          const zScore = Math.max(pZ, zGruStrong ? 0.72 : 0.74);
           matchedDyn = {
             label: 'Z',
             score: zScore,
             rawProb: Math.max(bestProb, pZ),
-            streakReq: ZJ_STREAK_REQUIRED
+            streakReq: motion.zMotionOk ? 1 : ZJ_STREAK_REQUIRED
           };
         }
       }
@@ -3094,7 +3105,9 @@
             ))
         );
         const tracingDynamicLetter = Boolean(
-          (!quickSteady && (curPostures.pinkyOnlyExtended || curPostures.indexOnlyExtended)) ||
+          (!quickSteady &&
+            (curPostures.pinkyOnlyExtended ||
+              (curPostures.indexExt && !curPostures.middleExt && !curPostures.ringExt && !curPostures.pinkyExt))) ||
           enieBaseContext ||
           (lastStaticConfirmed.at > 0 &&
             now - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS &&
@@ -3246,11 +3259,18 @@
       const allHandedness = Array.isArray(results.handedness) ? results.handedness : [];
       const aspect = canvas.width / canvas.height;
       const poseForFrame = smoothedPoseLandmarks || latestPoseLandmarks;
+      const filtered = filterPrimarySignerHands(rawLandmarks, allWorldLandmarks, allHandedness, poseForFrame, aspect);
+      const filteredLandmarks = filtered.landmarks;
+      const filteredWorlds = filtered.worldLandmarks;
+      const filteredHandedness = filtered.handedness;
 
-      updateHandsCount(rawLandmarks.length);
+      updateHandsCount(filteredLandmarks.length);
 
-      if (rawLandmarks.length === 0) {
+      if (filteredLandmarks.length === 0) {
         handleNoHandsFrame(poseForFrame, aspect, now);
+        if (filtered.bystanderDetected) {
+          updateHud({ framingText: 'Solo 1 persona al frente', framingTone: 'warn' }, now);
+        }
         return;
       }
 
@@ -3263,7 +3283,13 @@
         }
       }
 
-      const handEntries = buildSmoothedHandEntries(rawLandmarks, allHandedness, allWorldLandmarks, poseForFrame, now);
+      const handEntries = buildSmoothedHandEntries(
+        filteredLandmarks,
+        filteredHandedness,
+        filteredWorlds,
+        poseForFrame,
+        now
+      );
       const handsForFrame = handEntries.map((entry) => entry.landmarks);
 
       if (handsForFrame.length === 1) {
@@ -3275,16 +3301,20 @@
       }
       const quickSteady = isWristSteady(spellTrackBuffer, 5);
       const bio = analyzeBiomechanics(poseForFrame, handsForFrame, quickSteady, aspect);
+      if (filtered.bystanderDetected) {
+        bio.framingLabel = 'Solo 1 persona al frente';
+        bio.framingTone = 'warn';
+      }
 
       renderVisionOverlay(handEntries, poseForFrame, bio, aspect, now);
 
       const activeTf = tfModels || loadedTfModels;
       if (activeTf && (activeTf.dynamic || activeTf.alphabet || activeTf.trajectory)) {
-        runNeuralVisionFlow(activeTf, handEntries, allWorldLandmarks, poseForFrame, quickSteady, bio, aspect, now);
+        runNeuralVisionFlow(activeTf, handEntries, filteredWorlds, poseForFrame, quickSteady, bio, aspect, now);
         return;
       }
 
-      runGeometricFallbackFlow(handEntries, allWorldLandmarks, allHandedness, poseForFrame, bio, aspect, now);
+      runGeometricFallbackFlow(handEntries, filteredWorlds, filteredHandedness, poseForFrame, bio, aspect, now);
     }
 
     function feedGesture(id, score, now, { fastConfirm = false, meta = null, targetMs: minConfirmMs = null } = {}) {

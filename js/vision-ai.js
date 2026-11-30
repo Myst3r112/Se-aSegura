@@ -1159,7 +1159,7 @@
       if (viewportSyncTimer) clearTimeout(viewportSyncTimer);
       viewportSyncTimer = setTimeout(() => {
         viewportSyncTimer = 0;
-        if (running) syncCanvasToVideo();
+        if (mode === 'live') syncCanvasToVideo();
       }, 120);
     }
 

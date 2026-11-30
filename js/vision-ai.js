@@ -660,7 +660,12 @@
     const btnOverlay = $('btn-vision-overlay');
     const btnMirror = $('btn-vision-mirror');
     const btnExpand = $('btn-vision-expand');
-    const visionModeBtns = document.querySelectorAll('.vision-mode-switch [data-vmode]');
+    const btnAiToggle = $('btn-vision-ai-toggle');
+    const aiOffPanel = $('vision-ai-off-panel');
+    const visionActions = panel && panel.querySelector('.vision-actions');
+    const visionOutput = $('vision-output');
+    const viewToggles = panel && panel.querySelector('.vision-view-toggles');
+    const chatInput = $('sim-chat-input');
     const simMainGrid = $('sim-main-grid');
     const hudEl = $('vision-hud');
     const hudFramingEl = $('vision-hud-framing');
@@ -695,9 +700,11 @@
     const lowPowerDevice =
       window.matchMedia('(max-width: 767px)').matches || (navigator.hardwareConcurrency || 4) <= 2;
 
+    const COMPLEMENTARY_GESTURE_IDS = new Set(['dni', 'dos_palmas', 'dos_pulgares', 'gracias', 'por_favor', 'dolor']);
+
     let mode = 'idle'; // idle | loading | live
-    let visionSubMode = 'mixto';
-    let visionSubModeEpoch = 0;
+    let cameraAiEnabled = true;
+    let wasLiveBeforeAiOff = false;
     let sessionToken = 0;
     let stream = null;
     let visionEngine = null;
@@ -810,6 +817,34 @@
       }
     }
 
+    function setCameraAiEnabled(enabled, { focusChat = false } = {}) {
+      const nextEnabled = Boolean(enabled);
+      if (!nextEnabled && cameraAiEnabled) wasLiveBeforeAiOff = mode === 'live' || mode === 'loading';
+      cameraAiEnabled = nextEnabled;
+      if (btnAiToggle) {
+        btnAiToggle.setAttribute('aria-checked', String(cameraAiEnabled));
+      }
+      if (cameraAiEnabled) {
+        if (aiOffPanel) aiOffPanel.hidden = true;
+        [stage, visionActions, visionOutput, viewToggles, statusBox, aiReadyEl].forEach((el) => {
+          if (el) el.hidden = false;
+        });
+        if (wasLiveBeforeAiOff) {
+          wasLiveBeforeAiOff = false;
+          startCamera();
+        }
+        return;
+      }
+
+      resetToIdle();
+      setVisionExpanded(false);
+      [stage, visionActions, visionOutput, viewToggles, statusBox, aiReadyEl].forEach((el) => {
+        if (el) el.hidden = true;
+      });
+      if (aiOffPanel) aiOffPanel.hidden = false;
+      if (focusChat && chatInput) chatInput.focus();
+    }
+
     function resetSpellCandidate() {
       spellCandidate.label = null;
       spellCandidate.since = 0;
@@ -881,13 +916,9 @@
       const switchBtn = document.createElement('button');
       switchBtn.type = 'button';
       switchBtn.className = 'btn btn-secondary btn-sm vision-notice-action';
-      switchBtn.textContent = 'Cambiar a Texto / Lectura';
+      switchBtn.textContent = 'Desactivar IA y usar solo Texto';
       switchBtn.addEventListener('click', () => {
-        showNotice('');
-        stopCamera();
-        if (window.SenaSegura && typeof window.SenaSegura.setChannel === 'function') {
-          window.SenaSegura.setChannel('texto');
-        }
+        setCameraAiEnabled(false, { focusChat: true });
       });
 
       notice.replaceChildren(textSpan, switchBtn);
@@ -1058,12 +1089,16 @@
       const vw = video.videoWidth || 640;
       const vh = video.videoHeight || 480;
       if (vw <= 0 || vh <= 0) return;
+      const rawAr = vw / vh;
+      const clampedAr = vw >= vh
+        ? Math.min(Math.max(rawAr, 4 / 3), 16 / 9)
+        : Math.min(Math.max(rawAr, 3 / 4), 1);
+      if (stage) stage.style.setProperty('--vision-ar', clampedAr.toFixed(4));
       if (canvas.width !== vw || canvas.height !== vh) {
         canvas.width = vw;
         canvas.height = vh;
         trailPoints.length = 0;
       }
-      if (stage) stage.style.aspectRatio = `${vw} / ${vh}`;
     }
 
     function scheduleViewportSync() {
@@ -1128,7 +1163,7 @@
       unbindViewportSyncListeners();
       releaseStream();
       clearCanvas();
-      if (stage) stage.style.removeProperty('aspect-ratio');
+      if (stage) stage.style.removeProperty('--vision-ar');
       updateHandsCount(0);
       resetDetection();
       if (!keepStatus) setStatus('idle');
@@ -1396,6 +1431,7 @@
     }
 
     async function startCamera() {
+      if (!cameraAiEnabled) return;
       if (mode === 'loading' || mode === 'live') return;
       stopCamera({ keepStatus: true });
       const token = sessionToken;
@@ -1810,13 +1846,85 @@
       return `Enfoque: “${label1}” (${p1}%)`;
     }
 
+    function evaluateComplementaryLspGestures(
+      handEntries,
+      allWorldLandmarks,
+      poseForFrame,
+      bio,
+      aspect,
+      now,
+      { spellingSessionActive, dynActive }
+    ) {
+      const hands = handEntries.map((entry) => entry.landmarks);
+      const spatial = computeSpatialContext(hands[0], allWorldLandmarks[0] || null, poseForFrame, hands);
+      const nonManual = analyzeNonManualExpressions(latestFaceBlendshapes, latestFaceLandmarks);
+      pushMotionFrame(hands[0], allWorldLandmarks[0] || null, spatial, aspect, now);
+      const trajectory = analyzeTrajectory3D(motionBuffer);
+      const classifiedHands = handEntries.map((entry, idx) => {
+        const worldPts = allWorldLandmarks[idx] || null;
+        const palm = computePalmOrientation3D(
+          worldPts || entry.landmarks.map((p) => ({ x: p.x * aspect, y: p.y, z: (p.z || 0) * aspect })),
+          entry.rawMpSide
+        );
+        const classified = classifyHand(entry.landmarks, aspect, worldPts, {
+          handedness: entry.rawMpSide,
+          palmOrientation: palm
+        });
+        return { id: classified.id, score: classified.score || 0.85, palm };
+      });
+      const resolved = resolveMultiHandGesture(classifiedHands, detection.id, { spatial, nonManual, trajectory });
+      const twoHandAllowed = handEntries.length === 2 && !dynActive &&
+        ['dni', 'dos_palmas', 'dos_pulgares'].includes(resolved && resolved.id);
+      const bodyZone = spatial && spatial.zone && !['espacio_neutro', 'neutro', 'desconocido'].includes(spatial.zone);
+      const oneHandAllowed = handEntries.length === 1 && !spellingSessionActive && !dynActive && bodyZone &&
+        trajectory && trajectory.type !== 'quieto' &&
+        ['gracias', 'por_favor', 'dolor'].includes(resolved && resolved.id);
+      const gestureId = twoHandAllowed || oneHandAllowed ? resolved.id : null;
+
+      if (!COMPLEMENTARY_GESTURE_IDS.has(gestureId)) {
+        voteBuffer.length = 0;
+        detection.id = null;
+        detection.since = 0;
+        detection.lastSeen = 0;
+        detection.confirmed = false;
+        detection.scoreSum = 0;
+        detection.scoreN = 0;
+        detection.meta = null;
+        return;
+      }
+
+      if (voteBuffer.length >= VOTE_WINDOW) voteBuffer.shift();
+      voteBuffer.push({ id: gestureId, score: resolved.score || 0.85 });
+      const voted = majorityVoteGesture(voteBuffer);
+      const palm = classifiedHands[0] && classifiedHands[0].palm;
+      const meta = {
+        level: visionEngine ? visionEngine.level : 2,
+        source: 'complementary_lsp',
+        palm,
+        palmText: palm ? (PALM_LABEL[palm.orientation] || 'Frente') : 'Frente',
+        spatial,
+        nonManual,
+        trajectory,
+        bio
+      };
+      latestDescriptorSnapshot = Object.freeze({
+        level: meta.level,
+        source: 'complementary_lsp',
+        gestureId: voted.id,
+        confidence: voted.score,
+        timestamp: now
+      });
+      if (COMPLEMENTARY_GESTURE_IDS.has(voted.id)) {
+        feedGesture(voted.id, voted.score || 0.85, now, { meta });
+      }
+    }
+
     /* ---------- Inferencia TensorFlow.js (Palabras Core LSP + Micro-GRU + Alfabeto 16D/90D) ---------- */
     function evaluateDynamicWordsTf(results, now, handCount, bio, options = {}) {
-      if (visionSubMode === 'alfabeto') return;
       const dynEntry = tfModels && tfModels.dynamic;
       if (!dynEntry || !dynEntry.model || !window.tf) return;
 
-      const { pauseWordDispatch = false, quickSteady = false } = options;
+      const { pauseWordDispatch = false, quickSteady = false, wideArmMotion = false } = options;
       const meta = dynEntry.metadata || {};
       const seqLen = meta.sequenceLength || DYNAMIC_SEQ_LEN;
       const numFeat = meta.numFeatures || DYNAMIC_NUM_FEATURES;
@@ -1839,7 +1947,7 @@
         return;
       }
 
-      if (handCount === 1 && (quickSteady || bio.activity === 'estatico')) {
+      if (handCount === 1 && !wideArmMotion && (quickSteady || bio.activity === 'estatico')) {
         dynamicMotionEpoch += 1;
         resetDynamicCandidate();
         return;
@@ -1867,7 +1975,6 @@
       if (dynamicEvalCounter % evalStride !== 0) return;
 
       const tokenAtCall = sessionToken;
-      const subModeAtCall = visionSubModeEpoch;
       const motionEpochAtCall = dynamicMotionEpoch;
       isDynamicInferring = true;
 
@@ -1901,8 +2008,7 @@
         .data()
         .then((probs) => {
           if (
-            tokenAtCall !== sessionToken || subModeAtCall !== visionSubModeEpoch ||
-            motionEpochAtCall !== dynamicMotionEpoch || !running
+            tokenAtCall !== sessionToken || motionEpochAtCall !== dynamicMotionEpoch || !running
           ) return;
           const evalNow = performance.now();
 
@@ -2439,7 +2545,6 @@
       const features = standardizeFeatures(rawFeatures, meta.scalerMean, meta.scalerStd);
       const tokenAtCall = sessionToken;
       const epochAtCall = trajEpoch;
-      const subModeAtCall = visionSubModeEpoch;
       const ptsSnapshot = Array.isArray(pts) ? pts.map((p) => ({ x: p.x, y: p.y, z: p.z })) : null;
       const posturesSnapshot = detectCanonicalHandPostures(ptsSnapshot);
       const geometricId = classifyHand(
@@ -2475,8 +2580,8 @@
         .data()
         .then((probs) => {
           if (
-            tokenAtCall !== sessionToken || epochAtCall !== trajEpoch || subModeAtCall !== visionSubModeEpoch || !running ||
-            (dynCandidate.streak > 0 && visionSubMode !== 'alfabeto' && !steadyAtCall)
+            tokenAtCall !== sessionToken || epochAtCall !== trajEpoch || !running ||
+            (dynCandidate.streak > 0 && !steadyAtCall)
           ) return;
           const evalNow = performance.now();
 
@@ -2515,9 +2620,7 @@
             recentStaticHistory.shift();
           }
 
-          const staticSteady = visionSubMode === 'alfabeto'
-            ? isWristSteady(spellTrackBuffer, 4) || steadyAtCall
-            : steadyAtCall;
+          const staticSteady = isWristSteady(spellTrackBuffer, 4) || steadyAtCall;
           const staticAllowed = staticSteady && evalNow - lastDynamicEmitAt >= DYNAMIC_EMIT_LOCK_MS;
 
           let resolvedLabel = null;
@@ -2721,7 +2824,7 @@
       });
     }
 
-    function runNeuralVisionFlow(activeTf, handEntries, quickSteady, bio, aspect, now) {
+    function runNeuralVisionFlow(activeTf, handEntries, allWorldLandmarks, poseForFrame, quickSteady, bio, aspect, now) {
       tfModels = activeTf;
 
       if (bio.activity === 'reposo') {
@@ -2745,6 +2848,7 @@
 
       let spellingSessionActive = false;
       let singleHandCtx = null;
+      let wideArmMotion = false;
       if (handEntries.length >= 2) {
         lastLetterConfirmedAt = 0;
         wristMacroBuffer.length = 0;
@@ -2773,7 +2877,7 @@
           palmSize: palmSize0,
           elbowDeg: bio.rightElbowDeg !== null ? bio.rightElbowDeg : bio.leftElbowDeg
         });
-        const wideArmMotion = detectWideArmMotion(wristMacroBuffer);
+        wideArmMotion = detectWideArmMotion(wristMacroBuffer);
         const enieBaseContext = Boolean(
           curPostures.enieFoldedPosture &&
           (TRAJ_DYNAMIC_LABELS.has(trajectoryState.label) ||
@@ -2803,7 +2907,7 @@
           now - spellCandidate.since >= SPELL_CANDIDATE_PAUSE_WORDS_MS &&
           (bio.activity === 'estatico' || quickSteady)
         );
-        const staticPriorityNow = visionSubMode === 'mixto' && quickSteady && !wideArmMotion;
+        const staticPriorityNow = quickSteady && !wideArmMotion;
         spellingSessionActive = Boolean(
           tracingDynamicLetter ||
           staticPriorityNow ||
@@ -2832,11 +2936,12 @@
       };
 
       evaluateDynamicWordsTf(smoothedResults, now, handEntries.length, bio, {
-        pauseWordDispatch: spellingSessionActive,
-        quickSteady
+        pauseWordDispatch: handEntries.length === 1 && quickSteady && !wideArmMotion,
+        quickSteady,
+        wideArmMotion
       });
 
-      if (visionSubMode !== 'palabras' && handEntries.length === 1 && singleHandCtx && dynCandidate.streak === 0 && (activeTf.alphabet || activeTf.trajectory)) {
+      if (handEntries.length === 1 && singleHandCtx && dynCandidate.streak === 0 && (activeTf.alphabet || activeTf.trajectory)) {
         const { primaryHand, rawMpSide, worldFor90, pts3d, curPostures } = singleHandCtx;
         if (activeTf.trajectory) {
           const normalObj = pts3d ? computePalmNormalUnit(pts3d) : { x: 0, y: 0, z: 1 };
@@ -2847,6 +2952,11 @@
           evaluateStaticAlphabetTf(pts3d, quickSteady, now, singleHandCtx, aspect);
         }
       }
+
+      evaluateComplementaryLspGestures(handEntries, allWorldLandmarks, poseForFrame, bio, aspect, now, {
+        spellingSessionActive,
+        dynActive: dynCandidate.streak > 0 || isDynamicInferring
+      });
     }
 
     function runGeometricFallbackFlow(handEntries, allWorldLandmarks, allHandedness, poseForFrame, bio, aspect, now) {
@@ -2966,7 +3076,7 @@
 
       const activeTf = tfModels || loadedTfModels;
       if (activeTf && (activeTf.dynamic || activeTf.alphabet || activeTf.trajectory)) {
-        runNeuralVisionFlow(activeTf, handEntries, quickSteady, bio, aspect, now);
+        runNeuralVisionFlow(activeTf, handEntries, allWorldLandmarks, poseForFrame, quickSteady, bio, aspect, now);
         return;
       }
 
@@ -3274,23 +3384,15 @@
       btnUndo.addEventListener('click', undoLast);
       if (btnClear) btnClear.addEventListener('click', clearAllOutput);
 
-      visionModeBtns.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const nextMode = btn.dataset.vmode;
-          if (!['alfabeto', 'mixto', 'palabras'].includes(nextMode) || nextMode === visionSubMode) return;
-          visionSubMode = nextMode;
-          visionSubModeEpoch += 1;
-          visionModeBtns.forEach((modeBtn) => {
-            const active = modeBtn === btn;
-            modeBtn.classList.toggle('is-active', active);
-            modeBtn.setAttribute('aria-pressed', String(active));
-          });
-          dynamicSeqBuffer.length = 0;
-          dynamicMotionEpoch += 1;
-          resetDynamicCandidate();
-          resetSpellCandidate();
-          resetTrajectory();
+      if (btnAiToggle) {
+        btnAiToggle.addEventListener('click', () => {
+          const nextEnabled = !cameraAiEnabled;
+          setCameraAiEnabled(nextEnabled, { focusChat: !nextEnabled });
         });
+      }
+      document.addEventListener('senasegura:setvisionai', (event) => {
+        if (!event.detail || typeof event.detail.enabled !== 'boolean') return;
+        setCameraAiEnabled(event.detail.enabled, { focusChat: Boolean(event.detail.focusChat) });
       });
 
       if (btnOverlay) {
@@ -3317,6 +3419,8 @@
           setVisionExpanded(!visionExpanded);
         });
       }
+
+      setCameraAiEnabled(cameraAiEnabled);
 
       panel.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && mode !== 'idle') {

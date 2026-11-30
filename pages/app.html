@@ -9,12 +9,12 @@
   <link rel="icon" href="../favicon.ico" type="image/x-icon">
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../css/styles.css?v=31">
-  <script src="../js/qr-iso.js?v=31" defer></script>
-  <script src="../js/main.js?v=31" defer></script>
-  <script src="../js/gemini-lsp.js?v=31" defer></script>
-  <script src="../js/vision-math.js?v=31" defer></script>
-  <script src="../js/vision-ai.js?v=31" defer></script>
+  <link rel="stylesheet" href="../css/styles.css?v=34">
+  <script src="../js/qr-iso.js?v=34" defer></script>
+  <script src="../js/main.js?v=34" defer></script>
+  <script src="../js/gemini-lsp.js?v=34" defer></script>
+  <script src="../js/vision-math.js?v=34" defer></script>
+  <script src="../js/vision-ai.js?v=34" defer></script>
 </head>
 <body id="inicio" class="app-page">
   <a class="skip-link" href="#app-main">Saltar al contenido principal</a>
@@ -22,11 +22,12 @@
   <!-- CABECERA COMPACTA DE 1 FILA (Figma P1) -->
   <header class="app-header">
     <div class="app-header-row">
-      <a href="app.html" class="brand-logo" aria-label="SeñaSegura, plataforma de ventanilla">SeñaSegura</a>
-
-      <div class="status-pill status-pill-bordered" id="header-network-pill" aria-live="polite">
-        <img src="../assets/icons/check.svg" alt="" width="20" height="20" class="icon-svg icon-check">
-        <span>Red Operativa</span>
+      <div class="app-header-brand">
+        <a href="app.html" class="brand-logo" aria-label="SeñaSegura, plataforma de ventanilla">SeñaSegura</a>
+        <div class="status-pill status-pill-bordered" id="header-network-pill" aria-live="polite">
+          <img src="../assets/icons/check.svg" alt="" width="20" height="20" class="icon-svg icon-check">
+          <span>Red Operativa</span>
+        </div>
       </div>
 
       <div class="app-header-controls" role="group" aria-label="Controles de accesibilidad">
@@ -45,8 +46,8 @@
         <button type="button" class="btn-scale-step" id="btn-font-decrease" aria-label="Reducir tamaño de texto">A−</button>
         <span class="a11y-scale-badge" id="app-font-scale-value" aria-live="polite">100%</span>
         <button type="button" class="btn-scale-step" id="btn-font-increase" aria-label="Aumentar tamaño de texto">A+</button>
+        <button type="button" class="btn-a11y-reset" id="btn-a11y-reset" aria-label="Restablecer accesibilidad">Restablecer</button>
       </div>
-      <button type="button" class="btn-a11y-reset" id="btn-a11y-reset" aria-label="Restablecer accesibilidad">Restablecer</button>
 
       <div class="app-header-actions">
         <button type="button" class="btn btn-emergency app-emergency-btn" id="btn-emergency-mode" aria-pressed="false">
@@ -74,13 +75,9 @@
               <span class="channel-card-title">Intérprete LSP</span>
               <span class="channel-card-sub">Videollamada humana en vivo</span>
             </button>
-            <button type="button" class="pref-chip channel-card" data-channel="camara" aria-pressed="false" aria-controls="vision-panel">
-              <span class="channel-card-title">Cámara IA (Gestos)</span>
-              <span class="channel-card-sub">Señas cotidianas a texto y voz</span>
-            </button>
-            <button type="button" class="pref-chip channel-card" data-channel="texto" aria-pressed="false" aria-controls="sim-textmode-card">
-              <span class="channel-card-title">Texto / Lectura</span>
-              <span class="channel-card-sub">Chat asistido y voz a texto</span>
+            <button type="button" class="pref-chip channel-card" data-channel="camara" aria-pressed="false" aria-controls="vision-panel sim-chat-input">
+              <span class="channel-card-title">Cámara IA y Texto</span>
+              <span class="channel-card-sub">Señas a texto/voz o escritura directa en el panel derecho</span>
             </button>
           </div>
 
@@ -127,13 +124,10 @@
           </div>
         </section>
 
-        <section class="app-operate" id="app-operate" aria-labelledby="app-operate-title" tabindex="-1">
+        <section class="app-operate" id="app-operate" aria-label="Atención · Modo Ventanilla" tabindex="-1">
           <div class="app-operate-top">
             <div class="app-operate-nav">
-              <div>
-                <h2 id="app-operate-title" class="app-operate-title">Atención · Modo Ventanilla</h2>
-                <p class="sim-session-meta" id="sim-session-meta" aria-live="polite">Sin login · Sesión lista para iniciar</p>
-              </div>
+              <p class="sim-session-meta" id="sim-session-meta" aria-live="polite">Sin login · Sesión lista para iniciar</p>
             </div>
           </div>
 
@@ -223,14 +217,21 @@
                     <div class="vision-title-group">
                       <h2 class="vision-title" id="vision-title">Cámara IA (Gestos)</h2>
                       <span class="vision-ai-ready" id="vision-ai-ready" data-ready="loading" role="status" aria-live="polite">Preparando IA…</span>
+                      <button
+                        type="button"
+                        class="contrast-toggle vision-ai-switch"
+                        id="btn-vision-ai-toggle"
+                        role="switch"
+                        aria-checked="true"
+                        aria-label="Activar o desactivar Cámara IA">
+                        <span class="contrast-label">IA Cámara</span>
+                        <span class="switch-track" aria-hidden="true">
+                          <span class="switch-thumb"></span>
+                        </span>
+                      </button>
                     </div>
 
                     <div class="vision-status-group">
-                      <div class="vision-mode-switch" role="group" aria-label="Modo de reconocimiento LSP">
-                        <button type="button" id="btn-vmode-alfabeto" data-vmode="alfabeto" aria-pressed="false">Abecedario</button>
-                        <button type="button" id="btn-vmode-mixto" data-vmode="mixto" class="is-active" aria-pressed="true">Mixto</button>
-                        <button type="button" id="btn-vmode-palabras" data-vmode="palabras" aria-pressed="false">Palabras</button>
-                      </div>
                       <div class="vision-view-toggles" role="group" aria-label="Opciones visuales de cámara">
                         <button type="button" class="vision-toggle-btn is-active" id="btn-vision-overlay" aria-pressed="true">Ver enfoque IA</button>
                         <button type="button" class="vision-toggle-btn is-active" id="btn-vision-mirror" aria-pressed="true">Espejo</button>
@@ -251,6 +252,10 @@
                   </div>
 
                   <div class="vision-notice" id="vision-notice" role="status" hidden></div>
+
+                  <div class="vision-notice vision-ai-off-panel" id="vision-ai-off-panel" hidden>
+                    <span class="vision-notice-text">IA de cámara desactivada. Usa el chat de Mensajería Asistida a la derecha o activa la píldora "IA Cámara" arriba para volver a señar.</span>
+                  </div>
 
                   <div class="vision-stage" id="vision-stage">
                     <video id="vision-video" class="vision-video" autoplay playsinline muted disablepictureinpicture aria-label="Vista previa de tu cámara"></video>
@@ -349,29 +354,6 @@
                 <p class="interpreter-caption" id="sim-interpreter-caption" role="status" aria-live="polite">Intérprete LSP · En espera. Pulsa “Iniciar Atención” para conectar.</p>
 
                 <!-- Tarjeta amigable de Modo Texto / Lectura (sin overlay oscuro sobre foto) -->
-                <section class="textmode-card" id="sim-textmode-card" hidden aria-labelledby="textmode-card-title">
-                  <div class="textmode-card-header">
-                    <span class="textmode-pill">Modo Texto / Lectura Activo</span>
-                    <h2 class="h2-title" id="textmode-card-title">Atención cotidiana en texto claro</h2>
-                  </div>
-                  <p class="textmode-card-desc">
-                    Usa el panel de <strong>Mensajería Asistida</strong> a la derecha para escribir, tocar una plantilla rápida o usar el dictado de voz. Es autónomo e inmediato: no requiere videollamada ni cámara.
-                  </p>
-                  <ul class="textmode-tips">
-                    <li>Toca una plantilla rápida para responder en un clic.</li>
-                    <li>Edita o copia tu DNI y verifica el monto antes de confirmar.</li>
-                  </ul>
-                  <div class="textmode-switch-actions">
-                    <button type="button" class="btn btn-primary" data-switch-channel="lsp">
-                      <img src="../assets/icons/arrow-white.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
-                      <span>Cambiar a Intérprete LSP</span>
-                    </button>
-                    <button type="button" class="btn btn-secondary" data-switch-channel="camara">
-                      <span>Cambiar a Cámara IA (Gestos)</span>
-                    </button>
-                  </div>
-                </section>
-
                 <div class="video-badges-row" id="sim-video-badges">
                   <div class="status-pill">
                     <img src="../assets/icons/signal.svg" alt="" width="20" height="20" class="icon-svg icon-primary">
@@ -381,6 +363,7 @@
                     type="button"
                     class="status-pill turn-toggle-pill"
                     id="btn-toggle-turn"
+                    disabled
                     aria-label="Cambiar indicador de turno de interpretación">
                     <img src="../assets/icons/translate.svg" alt="" width="20" height="20" class="icon-svg icon-primary">
                     <span id="sim-turn-label">Interpretando a LSP</span>
@@ -392,6 +375,7 @@
                     type="button"
                     class="btn-call-control"
                     id="btn-call-mic"
+                    disabled
                     aria-pressed="false"
                     aria-label="Silenciar o activar micrófono"
                     title="Micrófono">
@@ -401,6 +385,7 @@
                     type="button"
                     class="btn-call-control"
                     id="btn-call-camera"
+                    disabled
                     aria-pressed="false"
                     aria-label="Desactivar o activar cámara"
                     title="Cámara">
@@ -410,6 +395,7 @@
                     type="button"
                     class="btn-call-control"
                     id="btn-call-switch"
+                    disabled
                     aria-label="Cambiar cámara frontal o de documentos"
                     title="Cambiar cámara">
                     <img src="../assets/icons/switch.svg" alt="" width="24" height="24" class="icon-svg icon-primary">
@@ -426,6 +412,7 @@
                     type="button"
                     class="btn-call-control btn-call-hangup"
                     id="btn-call-hangup"
+                    disabled
                     aria-label="Finalizar atención y generar comprobante"
                     title="Finalizar atención">
                     <img src="../assets/icons/hangup.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
@@ -450,23 +437,16 @@
 
                 <div class="sensitive-data-card" id="sim-sensitive-card">
                   <div class="sensitive-data-values" id="sim-sensitive-data">
-                    <div class="sensitive-row">
-                      <span class="sensitive-role">DNI del ciudadano</span>
-                      <p class="sensitive-value">00000000</p>
-                    </div>
-                    <div class="sensitive-row">
-                      <span class="sensitive-role">Monto / Operación (Ventanilla)</span>
-                      <p class="sensitive-value">S/ 150.00</p>
-                      <span class="sensitive-note">Registrado por ventanilla</span>
-                    </div>
+                    <p class="sensitive-idle-note">Inicia la atención para verificar tu DNI y los datos del trámite. SeñaSegura es 100 % gratuito para el ciudadano.</p>
                   </div>
-                  <div class="sensitive-data-actions">
+                  <div class="sensitive-data-actions" hidden>
                     <button type="button" class="btn-soft" id="btn-copy-data">
                       Copiar datos
                     </button>
                     <button type="button" class="btn-soft" id="btn-edit-dni" aria-expanded="false" aria-controls="sensitive-edit-form">
                       Editar mi DNI
                     </button>
+                    <button type="button" class="btn-soft" id="btn-ventanilla-edit-amount" hidden aria-expanded="false" aria-controls="sensitive-edit-form">Editar monto (Cajero)</button>
                   </div>
                   <form class="sensitive-edit-form" id="sensitive-edit-form" hidden>
                     <div class="sensitive-edit-field" id="edit-group-1">
@@ -522,10 +502,11 @@
                 type="button"
                 class="btn-contingency"
                 id="btn-simulate-outage"
+                disabled
                 title="Simular caída temporal de conectividad y reconexión automática">
                 Simular microcorte
               </button>
-              <button type="button" class="btn btn-primary" id="btn-finish-session">
+              <button type="button" class="btn btn-primary" id="btn-finish-session" disabled>
                 Finalizar atención
               </button>
             </div>

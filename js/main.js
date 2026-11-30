@@ -51,10 +51,10 @@
       dataFields: [
         { label: 'DNI del ciudadano', shortLabel: 'DNI', value: '00000000' },
         {
-          label: 'Monto / Operación (Ventanilla)',
+          label: 'Monto del trámite bancario (a verificar)',
           shortLabel: 'Monto',
           value: 'S/ 150.00',
-          roleNote: 'Registrado por ventanilla',
+          roleNote: 'Solo verifica tu operación · SeñaSegura es gratuito',
           isAmount: true
         }
       ],
@@ -66,7 +66,9 @@
       templates: [
         {
           label: 'Confirmar DNI y monto',
-          getText: (fields) => `Confirmo mi DNI: ${fields[0].value} y monto ${fields[1].value}.`
+          getText: (fields) => fields[1]
+            ? `Confirmo mi DNI: ${fields[0].value} y monto ${fields[1].value}.`
+            : `Confirmo mi DNI: ${fields[0].value}.`
         },
         { label: 'Repetir en LSP', text: 'Por favor, repite en Lengua de Señas Peruana.' },
         { label: 'Pedir constancia', text: 'Necesito constancia impresa de la operación.' }
@@ -233,7 +235,7 @@
 
   const CHANNEL_INFO = {
     lsp: { badge: 'Intérprete LSP', meta: 'LSP HD', receipt: 'Lengua de Señas Peruana', oneTap: 'Lengua de Señas Peruana' },
-    camara: { badge: 'Cámara IA (Gestos)', meta: 'Cámara IA', receipt: 'Cámara IA (Gestos)', oneTap: 'Cámara IA (Gestos)' },
+    camara: { badge: 'Cámara IA y Texto', meta: 'Cámara IA / Texto', receipt: 'Cámara IA y Texto', oneTap: 'Cámara IA y Texto' },
     texto: { badge: 'Texto / Lectura', meta: 'Texto/Lectura', receipt: 'Texto / Lectura', oneTap: 'Texto / Lectura' }
   };
 
@@ -725,6 +727,7 @@
     const sensitiveCard = $('sim-sensitive-card');
     const chatDisclaimer = $('sim-chat-disclaimer');
     const sensitiveDataBox = $('sim-sensitive-data');
+    const sensitiveDataActions = document.querySelector('.sensitive-data-actions');
     const consoleDataBox = $('console-data-block');
     const consoleStaffEditWrap = $('console-staff-edit-wrap');
     const consolePriorityVal = $('console-priority-value');
@@ -738,6 +741,7 @@
     const quickTemplatesBox = $('sim-quick-templates');
     const btnCopyData = $('btn-copy-data');
     const btnEditDni = $('btn-edit-dni');
+    const btnVentanillaEditAmount = $('btn-ventanilla-edit-amount');
     const btnEditAmount = $('btn-edit-amount');
     const sensitiveEditForm = $('sensitive-edit-form');
     const editLabel1 = $('edit-label-1');
@@ -908,6 +912,7 @@
         });
         container.scrollTop = container.scrollHeight;
       });
+      syncCallControlsAvailability();
     }
 
     function updateInterpreterCaption() {
@@ -1015,6 +1020,7 @@
     }
 
     function syncMicControlsUI() {
+      syncCallControlsAvailability();
       if (btnMic) {
         btnMic.setAttribute('aria-pressed', String(state.micMuted));
         if (state.micMuted) btnMic.setAttribute('data-muted', 'true');
@@ -1022,10 +1028,27 @@
         btnMic.title = state.micMuted ? 'Micrófono silenciado' : 'Micrófono activo';
       }
       if (controlsNote) {
-        controlsNote.textContent = state.micMuted
-          ? 'Micrófono silenciado · Audio pausado'
-          : 'Vista demostrativa · No se graba video';
+        const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+        controlsNote.textContent = !lspCallActive
+          ? 'Sin llamada en curso · Pulsa “Iniciar Atención” para conectar'
+          : state.micMuted
+            ? 'Micrófono silenciado · Audio pausado'
+            : 'Vista demostrativa · No se graba video';
         controlsNote.classList.toggle('is-muted', state.micMuted);
+      }
+    }
+
+    function syncCallControlsAvailability() {
+      const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+      const canFinish = lspCallActive || (state.channel === 'camara' && (state.sessionActive || state.chatMessages.length > 1));
+      [btnHangup, btnMic, btnCamera, btnSwitch, btnToggleTurn, btnOutage].forEach((el) => {
+        if (!el) return;
+        el.disabled = !lspCallActive;
+        el.setAttribute('aria-disabled', String(!lspCallActive));
+      });
+      if (btnFinishSession) {
+        btnFinishSession.disabled = !canFinish;
+        btnFinishSession.setAttribute('aria-disabled', String(!canFinish));
       }
     }
 
@@ -1058,6 +1081,7 @@
         btnEditDni.setAttribute('aria-expanded', 'false');
         if (restoreFocus) btnEditDni.focus();
       }
+      if (btnVentanillaEditAmount) btnVentanillaEditAmount.setAttribute('aria-expanded', 'false');
     }
 
     function closeConsoleStaffForm(restoreFocus = false) {
@@ -1098,6 +1122,8 @@
             ? 'Atención en curso'
             : 'Sesión lista para iniciar';
       sessionMeta.textContent = `Sin login · ${statusLabel} · ${getEffectiveSector()} (${channelLabel})`;
+      syncMicControlsUI();
+      renderSensitiveData();
     }
 
     function syncChannelContextUI() {
@@ -1130,17 +1156,46 @@
         state.chatMessages[0].type === 'staff'
       ) {
         state.chatMessages[0].text = isCamera
-          ? 'Canal Cámara IA activo. Seña o deletrea libremente en LSP sin formularios previos.'
+          ? 'Canal Cámara IA y Texto activo. Seña en LSP o escribe directamente aquí (puedes desactivar la IA de la cámara cuando desees).'
           : config.prompt;
         renderChat();
       }
       updateSessionMeta();
+      syncCallControlsAvailability();
+    }
+
+    function getVisibleSensitiveFields() {
+      if (state.sector === 'Banco' && state.procedure !== 'Consulta de saldo y retiro') {
+        return [state.sensitiveFields[0]].filter(Boolean);
+      }
+      return state.sensitiveFields;
+    }
+
+    function syncQuickTemplates() {
+      if (!quickTemplatesBox) return;
+      const config = SIM_SECTORS[state.sector];
+      if (!config) return;
+      const firstTemplate = config.templates[0];
+      const firstButton = quickTemplatesBox.querySelector('[data-template-index="0"]');
+      if (firstButton && firstTemplate) {
+        firstButton.textContent = getVisibleSensitiveFields().length > 1
+          ? 'Confirmar DNI y monto'
+          : 'Confirmar mi DNI';
+      }
     }
 
     function renderSensitiveData() {
-      const fields = state.sensitiveFields;
+      const visibleFields = getVisibleSensitiveFields();
+      const idle = state.channel === 'lsp' && !state.sessionActive && !state.emergencyActive;
+      const fields = idle ? [] : visibleFields;
       if (sensitiveDataBox) {
         sensitiveDataBox.textContent = '';
+        if (idle) {
+          const note = document.createElement('p');
+          note.className = 'sensitive-idle-note';
+          note.textContent = 'Inicia la atención para verificar tu DNI y los datos del trámite. SeñaSegura es 100 % gratuito para el ciudadano.';
+          sensitiveDataBox.appendChild(note);
+        }
         fields.forEach((field) => {
           const row = document.createElement('div');
           row.className = 'sensitive-row';
@@ -1172,6 +1227,13 @@
           consoleDataBox.appendChild(p);
         });
       }
+
+      if (sensitiveDataActions) sensitiveDataActions.hidden = idle;
+      if (btnEditDni) btnEditDni.hidden = idle || !visibleFields[0];
+      const showAmountEdit = !idle && Boolean(visibleFields[1] && visibleFields[1].isAmount);
+      if (btnVentanillaEditAmount) btnVentanillaEditAmount.hidden = !showAmountEdit;
+      if (idle) closeSensitiveEditForm(false);
+      syncQuickTemplates();
 
       const config = SIM_SECTORS[state.sector];
       if (btnEditAmount && config) {
@@ -1253,6 +1315,7 @@
         timers.connectingStepTimer = null;
       }
       state.connecting = false;
+      syncCallControlsAvailability();
       if (connectingOverlay) connectingOverlay.hidden = true;
       updateOneTapButton();
       updateLiveBadge();
@@ -1286,11 +1349,21 @@
     }
 
     function setChannel(ch) {
+      if (ch === 'texto') {
+        setChannel('camara');
+        document.dispatchEvent(new CustomEvent('senasegura:setvisionai', {
+          detail: { enabled: false, focusChat: true }
+        }));
+        return;
+      }
       if (!CHANNEL_INFO[ch]) return;
       const previous = state.channel;
       if (ch !== 'lsp' && state.emergencyActive) deactivateEmergency();
       if (ch !== 'lsp' && state.connecting) cancelConnecting();
       state.channel = ch;
+      renderSensitiveData();
+      syncCallControlsAvailability();
+      syncMicControlsUI();
 
       channelChips.forEach((btn) => {
         const active = btn.dataset.channel === ch;
@@ -1300,19 +1373,18 @@
 
       const isLsp = ch === 'lsp';
       const isCamera = ch === 'camara';
-      const isText = ch === 'texto';
 
       if (videoStage) videoStage.hidden = !isLsp;
       if (interpreterCaption) interpreterCaption.hidden = !isLsp;
       if (videoBadgesRow) videoBadgesRow.hidden = !isLsp;
       if (callControls) callControls.hidden = !isLsp;
       if (visionPanel) visionPanel.hidden = !isCamera;
-      if (textModeCard) textModeCard.hidden = !isText;
 
       if (channelBadge) channelBadge.setAttribute('data-channel-active', ch);
       if (channelBadgeText) channelBadgeText.textContent = `Canal activo: ${CHANNEL_INFO[ch].badge}`;
 
       syncChannelContextUI();
+      syncCallControlsAvailability();
       updateInterpreterCaption();
 
       document.dispatchEvent(new CustomEvent('senasegura:channelchange', {
@@ -1357,6 +1429,7 @@
           quickTemplatesBox.appendChild(btn);
         });
       }
+      renderSensitiveData();
 
       state.chatMessages = [
         {
@@ -1396,6 +1469,7 @@
       });
       updateConsolePriorityContext();
       updateCriticalBanner();
+      renderSensitiveData();
       updateOneTapButton();
       updateLiveBadge();
       updateStepsGuide();
@@ -1411,6 +1485,7 @@
 
       state.emergencyActive = true;
       state.sessionActive = true;
+      renderSensitiveData();
       state.criticalAlertActive = true;
       state.criticalAccepted = false;
 
@@ -1560,6 +1635,7 @@
           }
 
           state.connecting = true;
+          syncCallControlsAvailability();
           if (connectingCountdown) connectingCountdown.textContent = 'Conectando en 2 s…';
           if (connectingOverlay) connectingOverlay.hidden = false;
           updateOneTapButton();
@@ -1643,6 +1719,7 @@
             procedureCustomInput.value = '';
           }
           if (consoleProcedureVal) consoleProcedureVal.textContent = getEffectiveProcedure();
+          renderSensitiveData();
           updateSessionMeta();
         });
       }
@@ -1652,24 +1729,31 @@
           state.customProcedure = procedureCustomInput.value;
           state.consoleProcedureOverride = null;
           if (consoleProcedureVal) consoleProcedureVal.textContent = getEffectiveProcedure();
+          renderSensitiveData();
           updateSessionMeta();
         });
       }
 
       if (btnToggleTurn) {
         btnToggleTurn.addEventListener('click', () => {
+          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          if (!lspCallActive) return;
           state.turnDirection = state.turnDirection === 'lsp' ? 'funcionario' : 'lsp';
           updateTurnLabels();
         });
       }
       if (btnMic) {
         btnMic.addEventListener('click', () => {
+          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          if (!lspCallActive) return;
           state.micMuted = !state.micMuted;
           syncMicControlsUI();
         });
       }
       if (btnCamera) {
         btnCamera.addEventListener('click', () => {
+          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          if (!lspCallActive) return;
           state.cameraOff = !state.cameraOff;
           btnCamera.setAttribute('aria-pressed', String(state.cameraOff));
           if (cameraOffOverlay) cameraOffOverlay.hidden = !state.cameraOff;
@@ -1677,6 +1761,8 @@
       }
       if (btnSwitch) {
         btnSwitch.addEventListener('click', () => {
+          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          if (!lspCallActive) return;
           state.cameraAngle =
             state.cameraAngle === 'Frontal · Intérprete LSP'
               ? 'Ventanilla · Documentos'
@@ -1690,6 +1776,8 @@
 
       if (btnOutage) {
         btnOutage.addEventListener('click', () => {
+          const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+          if (!lspCallActive) return;
           if (state.outageActive) return;
           state.outageActive = true;
           btnOutage.disabled = true;
@@ -1710,7 +1798,7 @@
           timers.outageTimer1 = setTimeout(() => {
             timers.outageTimer1 = null;
             state.outageActive = false;
-            btnOutage.disabled = false;
+            syncCallControlsAvailability();
             if (simNetworkStatus) simNetworkStatus.classList.remove('is-offline');
             if (simNetworkLabel) simNetworkLabel.textContent = 'Red Operativa';
             if (consoleNetworkLabel) consoleNetworkLabel.textContent = 'Red Operativa';
@@ -1740,7 +1828,7 @@
           const idx = Number(chip.dataset.templateIndex);
           const tpl = config && Number.isInteger(idx) ? config.templates[idx] : null;
           if (!tpl) return;
-          const text = typeof tpl.getText === 'function' ? tpl.getText(state.sensitiveFields) : tpl.text;
+          const text = typeof tpl.getText === 'function' ? tpl.getText(getVisibleSensitiveFields()) : tpl.text;
           if (!text) return;
 
           state.sessionActive = true;
@@ -1761,7 +1849,7 @@
 
       if (btnCopyData) {
         btnCopyData.addEventListener('click', () => {
-          const textToCopy = state.sensitiveFields.map((f) => `${f.label}: ${f.value}`).join(' | ');
+          const textToCopy = getVisibleSensitiveFields().map((f) => `${f.label}: ${f.value}`).join(' | ');
           if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
             navigator.clipboard.writeText(textToCopy).catch(() => {});
           }
@@ -1776,15 +1864,16 @@
 
       if (sensitiveEditForm && editField1) {
         let dniEditOpenedAt = 0;
+        let activeVentanillaEditIdx = 0;
 
-        if (btnEditDni) {
-          btnEditDni.addEventListener('click', () => {
+        const openVentanillaEdit = (fieldIdx, trigger) => {
             if (!sensitiveEditForm.hidden) {
               closeCitizenDniForm(false);
               return;
             }
-            const field = state.sensitiveFields[0];
+            const field = state.sensitiveFields[fieldIdx];
             if (!field) return;
+            activeVentanillaEditIdx = fieldIdx;
             if (editLabel1) editLabel1.textContent = field.label;
             editField1.placeholder = placeholderForField(field);
             editField1.value = field.value;
@@ -1794,26 +1883,36 @@
             }
             dniEditOpenedAt = performance.now();
             sensitiveEditForm.hidden = false;
-            btnEditDni.setAttribute('aria-expanded', 'true');
+            if (btnEditDni) btnEditDni.setAttribute('aria-expanded', String(trigger === btnEditDni));
+            if (btnVentanillaEditAmount) btnVentanillaEditAmount.setAttribute('aria-expanded', String(trigger === btnVentanillaEditAmount));
             if (timers.dniFocusTimer) clearTimeout(timers.dniFocusTimer);
             timers.dniFocusTimer = setTimeout(() => {
               timers.dniFocusTimer = null;
               if (!sensitiveEditForm.hidden) editField1.focus();
             }, 60);
-          });
-        }
+        };
+        if (btnEditDni) btnEditDni.addEventListener('click', () => openVentanillaEdit(0, btnEditDni));
+        if (btnVentanillaEditAmount) btnVentanillaEditAmount.addEventListener('click', () => openVentanillaEdit(1, btnVentanillaEditAmount));
 
         sensitiveEditForm.addEventListener('submit', (e) => {
           e.preventDefault();
           if (performance.now() - dniEditOpenedAt < 150) return;
-          const field = state.sensitiveFields[0];
+          const field = state.sensitiveFields[activeVentanillaEditIdx];
           if (!field) return;
 
           const raw = editField1.value.trim();
           let errorMsg = '';
-          if (raw) {
+          if (field.isAmount && raw) {
+            const cleaned = raw.replace(/^\s*s\s*\/?\s*/i, '').replace(/\s+/g, '').replace(',', '.');
+            const amount = Number(cleaned);
+            if (!/^\d+(\.\d+)?$/.test(cleaned) || !Number.isFinite(amount) || amount < 0) {
+              errorMsg = 'Ingresa un monto numérico válido (ej. 150.00).';
+            } else {
+              field.value = `S/ ${amount.toFixed(2)}`;
+            }
+          } else if (raw) {
             const digits = raw.replace(/\D/g, '').slice(0, 8);
-            if (!digits) errorMsg = 'Ingresa solo números para el DNI (hasta 8 dígitos).';
+            if (activeVentanillaEditIdx === 0 && !digits) errorMsg = 'Ingresa solo números para el DNI (hasta 8 dígitos).';
             else field.value = digits;
           }
 
@@ -1827,7 +1926,11 @@
           }
 
           closeCitizenDniForm(true);
-          appendMessage('Sistema SeñaSegura', `DNI del ciudadano actualizado (${field.value}).`, 'staff');
+          if (activeVentanillaEditIdx === 1) {
+            appendMessage('Sistema SeñaSegura', `Monto del trámite bancario actualizado por ventanilla (${field.value}). Por favor verifica la cifra.`, 'staff');
+          } else {
+            appendMessage('Sistema SeñaSegura', `DNI del ciudadano actualizado (${field.value}).`, 'staff');
+          }
         });
 
         sensitiveEditForm.addEventListener('keydown', (e) => {
@@ -2052,6 +2155,7 @@
           state.criticalAccepted = true;
           state.criticalFromConsoleSim = false;
           state.sessionActive = true;
+          renderSensitiveData();
           if (state.channel !== 'lsp') setChannel('lsp');
           enterOperateScreen({ focusTarget: false });
           if (emergencyPanel) emergencyPanel.hidden = false;
@@ -2305,8 +2409,17 @@
         openDialog('modal-closure', triggerEl);
       }
 
-      if (btnHangup) btnHangup.addEventListener('click', () => finishAttentionAndPurge(btnHangup));
-      if (btnFinishSession) btnFinishSession.addEventListener('click', () => finishAttentionAndPurge(btnFinishSession));
+      if (btnHangup) btnHangup.addEventListener('click', () => {
+        const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+        if (!lspCallActive) return;
+        finishAttentionAndPurge(btnHangup);
+      });
+      if (btnFinishSession) btnFinishSession.addEventListener('click', () => {
+        const lspCallActive = state.channel === 'lsp' && (state.sessionActive || state.emergencyActive);
+        const canFinish = lspCallActive || (state.channel === 'camara' && (state.sessionActive || state.chatMessages.length > 1));
+        if (!canFinish) return;
+        finishAttentionAndPurge(btnFinishSession);
+      });
 
       function ensureJsPdf() {
         if (window.jspdf && typeof window.jspdf.jsPDF === 'function') return Promise.resolve(true);
@@ -2526,6 +2639,7 @@
     updateSectorContext('Banco');
     updateTurnLabels();
     syncMicControlsUI();
+    syncCallControlsAvailability();
     setInterpreterStatus('Disponible');
     setChannel(state.channel);
     updateLiveBadge();

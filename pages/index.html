@@ -9,12 +9,12 @@
   <link rel="icon" href="../favicon.ico" type="image/x-icon">
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../css/styles.css?v=28">
-  <script src="../js/qr-iso.js?v=28" defer></script>
-  <script src="../js/main.js?v=28" defer></script>
-  <script src="../js/gemini-lsp.js?v=28" defer></script>
-  <script src="../js/vision-math.js?v=28" defer></script>
-  <script src="../js/vision-ai.js?v=28" defer></script>
+  <link rel="stylesheet" href="../css/styles.css?v=35">
+  <script src="../js/qr-iso.js?v=35" defer></script>
+  <script src="../js/main.js?v=35" defer></script>
+  <script src="../js/gemini-lsp.js?v=35" defer></script>
+  <script src="../js/vision-math.js?v=35" defer></script>
+  <script src="../js/vision-ai.js?v=35" defer></script>
 </head>
 <body id="inicio">
   <a class="skip-link" href="#contenido-principal">Saltar al contenido principal</a>
@@ -292,7 +292,7 @@
           </div>
           <ol class="sector-steps" id="sector-panel-steps">
             <li><span class="step-num">01</span> Inicia con un toque</li>
-            <li><span class="step-num">02</span> Elige LSP, Cámara IA o Texto/Lectura</li>
+            <li><span class="step-num">02</span> Elige Intérprete LSP o Cámara IA y Texto</li>
             <li><span class="step-num">03</span> Finaliza con tu comprobante</li>
           </ol>
         </div>
@@ -381,8 +381,74 @@
               </li>
             </ol>
 
+            <!-- Preferencias de atención -->
+            <div class="sim-preferences">
+              <div class="pref-group pref-channel-group" role="group" aria-label="Canal de comunicación">
+                <div class="pref-channel-header">
+                  <span class="pref-label">Comunicación</span>
+                  <div class="pref-channel-meta">
+                    <span class="channel-badge" id="sim-channel-badge" data-channel-active="lsp" role="status">
+                      <svg class="channel-badge-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path data-icon="lsp" d="M5 12H19M14 17L19 12L14 7"/>
+                        <g data-icon="camara"><path d="M4 5H14C15.1 5 16 5.9 16 7V17C16 18.1 15.1 19 14 19H4C2.9 19 2 18.1 2 17V7C2 5.9 2.9 5 4 5Z"/><path d="M16 10L22 6V18L16 14"/></g>
+                                              </svg>
+                      <span id="sim-channel-badge-text">Canal activo: Intérprete LSP</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="btn-soft btn-lsp-modal btn-channel-tutorial"
+                      data-lsp-question="Tutorial rápido en LSP: ¿cómo elegir entre Intérprete LSP y Cámara IA y Texto?">
+                      Ver tutorial rápido en LSP
+                    </button>
+                  </div>
+                </div>
+
+                <div class="channel-cards-grid">
+                  <button type="button" class="pref-chip channel-card is-active" data-channel="lsp" aria-pressed="true">
+                    <span class="channel-card-title">Intérprete LSP</span>
+                    <span class="channel-card-sub">Videollamada humana en vivo</span>
+                  </button>
+                  <button type="button" class="pref-chip channel-card" data-channel="camara" aria-pressed="false" aria-controls="vision-panel sim-chat-input">
+                    <span class="channel-card-title">Cámara IA y Texto</span>
+                    <span class="channel-card-sub">Señas a texto/voz o escritura directa en el panel derecho</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="sim-sector-row" id="sim-sector-row">
+                <div class="pref-group" role="group" aria-label="Sede o sector institucional">
+                  <span class="pref-label">Sede</span>
+                  <button type="button" class="pref-chip is-active" data-sim-sector="Banco" aria-pressed="true">Banco</button>
+                  <button type="button" class="pref-chip" data-sim-sector="Comisaría" aria-pressed="false">Comisaría</button>
+                  <button type="button" class="pref-chip" data-sim-sector="Salud" aria-pressed="false">Salud</button>
+                  <button type="button" class="pref-chip" data-sim-sector="Municipal" aria-pressed="false">Municipal</button>
+                  <button type="button" class="pref-chip" data-sim-sector="Otra sede / General" aria-pressed="false">Otra sede / General</button>
+                </div>
+
+                <div class="pref-group pref-procedure">
+                  <label for="sim-procedure-select" class="pref-label">Trámite</label>
+                  <select id="sim-procedure-select" class="sim-select" aria-label="Seleccionar trámite institucional">
+                    <option value="Consulta de saldo y retiro">Consulta de saldo y retiro</option>
+                    <option value="Apertura de cuenta">Apertura de cuenta</option>
+                    <option value="Bloqueo o reposición de tarjeta">Bloqueo o reposición de tarjeta</option>
+                    <option value="Otro trámite / Consulta general">Otro trámite / Consulta general</option>
+                  </select>
+                  <div class="procedure-custom-wrap" id="sim-procedure-custom-wrap" hidden>
+                    <label for="sim-procedure-custom" class="visually-hidden">Detalle breve de tu consulta o trámite (opcional)</label>
+                    <input
+                      type="text"
+                      id="sim-procedure-custom"
+                      class="chat-input procedure-custom-input"
+                      placeholder="Describe brevemente tu consulta (opcional)"
+                      maxlength="100"
+                      autocomplete="off">
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- Acciones de inicio sin login -->
-            <div class="sim-start-row">
+            <div class="sim-start-row" id="app-lsp-actions">
               <button type="button" class="btn btn-primary" id="btn-one-tap-start">
                 <img src="../assets/icons/arrow-white.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
                 <span id="btn-one-tap-label">Iniciar Atención</span>
@@ -469,77 +535,6 @@
               </div>
             </div>
 
-            <!-- Preferencias de atención -->
-            <div class="sim-preferences">
-              <div class="pref-group pref-channel-group" role="group" aria-label="Canal de comunicación">
-                <div class="pref-channel-header">
-                  <span class="pref-label">Comunicación</span>
-                  <div class="pref-channel-meta">
-                    <span class="channel-badge" id="sim-channel-badge" data-channel-active="lsp" role="status">
-                      <svg class="channel-badge-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-                        <path data-icon="lsp" d="M5 12H19M14 17L19 12L14 7"/>
-                        <g data-icon="camara"><path d="M4 5H14C15.1 5 16 5.9 16 7V17C16 18.1 15.1 19 14 19H4C2.9 19 2 18.1 2 17V7C2 5.9 2.9 5 4 5Z"/><path d="M16 10L22 6V18L16 14"/></g>
-                        <g data-icon="texto"><path d="M4 6H20M4 12H20M4 18H14"/></g>
-                      </svg>
-                      <span id="sim-channel-badge-text">Canal activo: Intérprete LSP</span>
-                    </span>
-                    <button
-                      type="button"
-                      class="btn-soft btn-lsp-modal btn-channel-tutorial"
-                      data-lsp-question="Tutorial rápido en LSP: ¿cómo elegir entre Intérprete LSP, Cámara IA y Texto / Lectura?">
-                      Ver tutorial rápido en LSP
-                    </button>
-                  </div>
-                </div>
-
-                <div class="channel-cards-grid">
-                  <button type="button" class="pref-chip channel-card is-active" data-channel="lsp" aria-pressed="true">
-                    <span class="channel-card-title">Intérprete LSP</span>
-                    <span class="channel-card-sub">Videollamada humana en vivo</span>
-                  </button>
-                  <button type="button" class="pref-chip channel-card" data-channel="camara" aria-pressed="false" aria-controls="vision-panel">
-                    <span class="channel-card-title">Cámara IA (Gestos)</span>
-                    <span class="channel-card-sub">Señas cotidianas a texto y voz</span>
-                  </button>
-                  <button type="button" class="pref-chip channel-card" data-channel="texto" aria-pressed="false" aria-controls="sim-textmode-card">
-                    <span class="channel-card-title">Texto / Lectura</span>
-                    <span class="channel-card-sub">Chat asistido y voz a texto</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="sim-sector-row" id="sim-sector-row">
-                <div class="pref-group" role="group" aria-label="Sede o sector institucional">
-                  <span class="pref-label">Sede</span>
-                  <button type="button" class="pref-chip is-active" data-sim-sector="Banco" aria-pressed="true">Banco</button>
-                  <button type="button" class="pref-chip" data-sim-sector="Comisaría" aria-pressed="false">Comisaría</button>
-                  <button type="button" class="pref-chip" data-sim-sector="Salud" aria-pressed="false">Salud</button>
-                  <button type="button" class="pref-chip" data-sim-sector="Municipal" aria-pressed="false">Municipal</button>
-                  <button type="button" class="pref-chip" data-sim-sector="Otra sede / General" aria-pressed="false">Otra sede / General</button>
-                </div>
-
-                <div class="pref-group pref-procedure">
-                  <label for="sim-procedure-select" class="pref-label">Trámite</label>
-                  <select id="sim-procedure-select" class="sim-select" aria-label="Seleccionar trámite institucional">
-                    <option value="Consulta de saldo y retiro">Consulta de saldo y retiro</option>
-                    <option value="Apertura de cuenta">Apertura de cuenta</option>
-                    <option value="Bloqueo o reposición de tarjeta">Bloqueo o reposición de tarjeta</option>
-                    <option value="Otro trámite / Consulta general">Otro trámite / Consulta general</option>
-                  </select>
-                  <div class="procedure-custom-wrap" id="sim-procedure-custom-wrap" hidden>
-                    <label for="sim-procedure-custom" class="visually-hidden">Detalle breve de tu consulta o trámite (opcional)</label>
-                    <input
-                      type="text"
-                      id="sim-procedure-custom"
-                      class="chat-input procedure-custom-input"
-                      placeholder="Describe brevemente tu consulta (opcional)"
-                      maxlength="100"
-                      autocomplete="off">
-                  </div>
-                </div>
-              </div>
-            </div>
-
             <!-- Video HD y Mensajería Asistida -->
             <div class="sim-main-grid" id="sim-main-grid">
               <!-- Columna Video -->
@@ -550,6 +545,18 @@
                     <div class="vision-title-group">
                       <h4 class="vision-title" id="vision-title">Cámara IA (Gestos)</h4>
                       <span class="vision-ai-ready" id="vision-ai-ready" data-ready="loading" role="status" aria-live="polite">Preparando IA…</span>
+                      <button
+                        type="button"
+                        class="contrast-toggle vision-ai-switch"
+                        id="btn-vision-ai-toggle"
+                        role="switch"
+                        aria-checked="true"
+                        aria-label="Activar o desactivar Cámara IA">
+                        <span class="contrast-label">IA Cámara</span>
+                        <span class="switch-track" aria-hidden="true">
+                          <span class="switch-thumb"></span>
+                        </span>
+                      </button>
                     </div>
 
                     <div class="vision-status-group">
@@ -573,6 +580,10 @@
                   </div>
 
                   <div class="vision-notice" id="vision-notice" role="status" hidden></div>
+
+                  <div class="vision-notice vision-ai-off-panel" id="vision-ai-off-panel" hidden>
+                    <span class="vision-notice-text">IA de cámara desactivada. Usa el chat de Mensajería Asistida a la derecha o activa la píldora "IA Cámara" arriba para volver a señar.</span>
+                  </div>
 
                   <div class="vision-stage" id="vision-stage">
                     <video id="vision-video" class="vision-video" autoplay playsinline muted disablepictureinpicture aria-label="Vista previa de tu cámara"></video>
@@ -670,30 +681,6 @@
 
                 <p class="interpreter-caption" id="sim-interpreter-caption" role="status" aria-live="polite">Intérprete LSP · En espera. Pulsa “Iniciar Atención” para conectar.</p>
 
-                <!-- Tarjeta amigable de Modo Texto / Lectura (sin overlay oscuro sobre foto) -->
-                <section class="textmode-card" id="sim-textmode-card" hidden aria-labelledby="textmode-card-title">
-                  <div class="textmode-card-header">
-                    <span class="textmode-pill">Modo Texto / Lectura Activo</span>
-                    <h4 class="h2-title" id="textmode-card-title">Atención cotidiana en texto claro</h4>
-                  </div>
-                  <p class="textmode-card-desc">
-                    Usa el panel de <strong>Mensajería Asistida</strong> a la derecha para escribir, tocar una plantilla rápida o usar el dictado de voz. Es autónomo e inmediato: no requiere videollamada ni cámara.
-                  </p>
-                  <ul class="textmode-tips">
-                    <li>Toca una plantilla rápida para responder en un clic.</li>
-                    <li>Edita o copia tu DNI y verifica el monto antes de confirmar.</li>
-                  </ul>
-                  <div class="textmode-switch-actions">
-                    <button type="button" class="btn btn-primary" data-switch-channel="lsp">
-                      <img src="../assets/icons/arrow-white.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
-                      <span>Cambiar a Intérprete LSP</span>
-                    </button>
-                    <button type="button" class="btn btn-secondary" data-switch-channel="camara">
-                      <span>Cambiar a Cámara IA (Gestos)</span>
-                    </button>
-                  </div>
-                </section>
-
                 <div class="video-badges-row" id="sim-video-badges">
                   <div class="status-pill">
                     <img src="../assets/icons/signal.svg" alt="" width="20" height="20" class="icon-svg icon-primary">
@@ -703,7 +690,7 @@
                     type="button"
                     class="status-pill turn-toggle-pill"
                     id="btn-toggle-turn"
-                    aria-label="Cambiar indicador de turno de interpretación">
+                    aria-label="Cambiar indicador de turno de interpretación" disabled>
                     <img src="../assets/icons/translate.svg" alt="" width="20" height="20" class="icon-svg icon-primary">
                     <span id="sim-turn-label">Interpretando a LSP</span>
                   </button>
@@ -716,7 +703,7 @@
                     id="btn-call-mic"
                     aria-pressed="false"
                     aria-label="Silenciar o activar micrófono"
-                    title="Micrófono">
+                    title="Micrófono" disabled>
                     <img src="../assets/icons/mic.svg" alt="" width="24" height="24" class="icon-svg icon-primary">
                   </button>
                   <button
@@ -725,7 +712,7 @@
                     id="btn-call-camera"
                     aria-pressed="false"
                     aria-label="Desactivar o activar cámara"
-                    title="Cámara">
+                    title="Cámara" disabled>
                     <img src="../assets/icons/camera.svg" alt="" width="24" height="24" class="icon-svg icon-primary">
                   </button>
                   <button
@@ -733,7 +720,7 @@
                     class="btn-call-control"
                     id="btn-call-switch"
                     aria-label="Cambiar cámara frontal o de documentos"
-                    title="Cambiar cámara">
+                    title="Cambiar cámara" disabled>
                     <img src="../assets/icons/switch.svg" alt="" width="24" height="24" class="icon-svg icon-primary">
                   </button>
                   <button
@@ -749,10 +736,10 @@
                     class="btn-call-control btn-call-hangup"
                     id="btn-call-hangup"
                     aria-label="Finalizar atención y generar comprobante"
-                    title="Finalizar atención">
+                    title="Finalizar atención" disabled>
                     <img src="../assets/icons/hangup.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
                   </button>
-                  <p class="call-controls-note" id="sim-controls-note" role="status" aria-live="polite">Vista demostrativa · No se graba video</p>
+                  <p class="call-controls-note" id="sim-controls-note" role="status" aria-live="polite">Sin llamada en curso · Pulsa “Iniciar Atención” para conectar</p>
                 </div>
               </div>
 
@@ -772,23 +759,16 @@
 
                 <div class="sensitive-data-card" id="sim-sensitive-card">
                   <div class="sensitive-data-values" id="sim-sensitive-data">
-                    <div class="sensitive-row">
-                      <span class="sensitive-role">DNI del ciudadano</span>
-                      <p class="sensitive-value">00000000</p>
-                    </div>
-                    <div class="sensitive-row">
-                      <span class="sensitive-role">Monto / Operación (Ventanilla)</span>
-                      <p class="sensitive-value">S/ 150.00</p>
-                      <span class="sensitive-note">Registrado por ventanilla</span>
-                    </div>
+                    <p class="sensitive-idle-note">Inicia la atención para verificar tu DNI y los datos del trámite. SeñaSegura es 100 % gratuito para el ciudadano.</p>
                   </div>
-                  <div class="sensitive-data-actions">
+                  <div class="sensitive-data-actions" hidden>
                     <button type="button" class="btn-soft" id="btn-copy-data">
                       Copiar datos
                     </button>
                     <button type="button" class="btn-soft" id="btn-edit-dni" aria-expanded="false" aria-controls="sensitive-edit-form">
                       Editar mi DNI
                     </button>
+                    <button type="button" class="btn-soft" id="btn-ventanilla-edit-amount" hidden aria-expanded="false" aria-controls="sensitive-edit-form">Editar monto (Cajero)</button>
                   </div>
                   <form class="sensitive-edit-form" id="sensitive-edit-form" hidden>
                     <div class="sensitive-edit-field" id="edit-group-1">
@@ -844,10 +824,10 @@
                   type="button"
                   class="btn-contingency"
                   id="btn-simulate-outage"
-                  title="Simular caída temporal de conectividad y reconexión automática">
+                  title="Simular caída temporal de conectividad y reconexión automática" disabled>
                   Simular microcorte
                 </button>
-                <button type="button" class="btn-soft" id="btn-finish-session">
+                <button type="button" class="btn-soft" id="btn-finish-session" disabled>
                   Finalizar atención y obtener constancia
                 </button>
               </div>
@@ -1163,7 +1143,7 @@
             </button>
             <div class="faq-panel" id="faq-answer-1">
               <p>
-                Toca “Iniciar Atención”, elige Intérprete LSP, Cámara IA (Gestos) o Texto/Lectura y selecciona el tipo de trámite. No necesitas crear una cuenta ni iniciar sesión.
+                Elige Intérprete LSP (pulsa “Iniciar Atención”) o usa Cámara IA y Texto para señar o escribir directamente en el panel derecho. No necesitas crear una cuenta ni iniciar sesión.
               </p>
               <button type="button" class="btn btn-secondary btn-lsp-modal" data-lsp-question="¿Cómo inicio una atención en ventanilla?">
                 <img src="../assets/icons/arrow-primary.svg" alt="" width="24" height="24" class="icon-svg icon-primary">
@@ -1604,7 +1584,7 @@
       </div>
       <div class="modal-info-block">
         <h3>Atención accesible</h3>
-        <p>Si el video no está disponible, utiliza Texto/Lectura y solicita apoyo sin interrumpir la atención.</p>
+        <p>Si el video no está disponible, desactiva la píldora “IA Cámara” y utiliza Mensajería Asistida (texto y voz) sin interrumpir la atención.</p>
       </div>
 
       <div class="modal-actions-row">

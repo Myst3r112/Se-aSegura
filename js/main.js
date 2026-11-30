@@ -17,7 +17,7 @@
       desc: 'Consulta de saldo, apertura de cuentas y explicación de montos con Mensajería Asistida. Un intérprete LSP acompaña las situaciones que necesitan mayor precisión.',
       steps: [
         'Inicia con un toque',
-        'Elige LSP, Cámara IA o Texto/Lectura',
+        'Elige Intérprete LSP o Cámara IA y Texto',
         'Finaliza con tu comprobante'
       ]
     },

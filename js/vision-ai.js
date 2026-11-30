@@ -118,14 +118,14 @@
   const STATIC_SPACE_LABEL = 'ESPACIO';
   const SPELL_SESSION_HOLD_MS = 1800;
   const SPELL_CANDIDATE_PAUSE_WORDS_MS = 180;
-  const DYNAMIC_MAX_THRESHOLD = 0.74;
-  const DYNAMIC_SECOND_MARGIN = 0.22;
+  const DYNAMIC_MAX_THRESHOLD = 0.68;
+  const DYNAMIC_SECOND_MARGIN = 0.18;
   const MAX_TRAIL_POINTS = 14;
   const HUD_TOP2_THROTTLE_MS = 140;
   const MIN_FRAME_INTERVAL_MS = 16;
   const AUX_DETECT_STRIDE = 3;
   const MOTION_WINDOW = 24;
-  const DYNAMIC_STREAK_REQUIRED = 3;
+  const DYNAMIC_STREAK_REQUIRED = 2;
   const AUTO_SEND_PAUSE_MS = 3200;
   const AUTO_POLISH_DEBOUNCE_MS = 800;
   const LOAD_TIMEOUT_MS = 30000;
@@ -1855,7 +1855,7 @@
         return;
       }
 
-      if (computeDynamicSequenceMotion(dynamicSeqBuffer) < 0.16) {
+      if (computeDynamicSequenceMotion(dynamicSeqBuffer) < 0.32) {
         dynamicMotionEpoch += 1;
         resetDynamicCandidate();
         return;
@@ -1934,6 +1934,11 @@
           }
 
           const topRawLabel = rawBestIdx >= 0 ? labels[rawBestIdx] : '';
+          const backgroundClass = meta.backgroundClass || '_fondo_reposo';
+          if (topRawLabel === backgroundClass) {
+            resetDynamicCandidate();
+            return;
+          }
           const gloss = bestIdx >= 0 ? labels[bestIdx] : '';
           const word = humanizeGloss(gloss);
           const secondWord = secondIdx >= 0 ? humanizeGloss(labels[secondIdx]) : '';
@@ -2414,8 +2419,12 @@
       const threshold = typeof meta.confidenceThreshold === 'number' ? meta.confidenceThreshold : 0.70;
       const labels = Array.isArray(meta.labels) ? meta.labels : [];
       const expectedDim = resolveStaticFeatureCount(meta);
+      const featureAspect = (video.videoWidth || 16) / (video.videoHeight || 9);
+      const featureLandmarks = meta.coordSpace === '2d_image' && expectedDim === HAND_FEATURES_16
+        ? singleHandCtx.primaryHand.map((p) => ({ x: p.x * featureAspect, y: p.y, z: 0 }))
+        : singleHandCtx.worldFor90;
       const rawFeatures = expectedDim === HAND_FEATURES_16
-        ? extractHand16Angles(singleHandCtx.worldFor90, singleHandCtx.rawMpSide)
+        ? extractHand16Angles(featureLandmarks, singleHandCtx.rawMpSide)
         : extractHand90Features(singleHandCtx.worldFor90, singleHandCtx.rawMpSide);
 
       const modelInputs = alphaEntry.model && alphaEntry.model.inputs;
@@ -2506,7 +2515,10 @@
             recentStaticHistory.shift();
           }
 
-          const staticAllowed = steadyAtCall && evalNow - lastDynamicEmitAt >= DYNAMIC_EMIT_LOCK_MS;
+          const staticSteady = visionSubMode === 'alfabeto'
+            ? isWristSteady(spellTrackBuffer, 4) || steadyAtCall
+            : steadyAtCall;
+          const staticAllowed = staticSteady && evalNow - lastDynamicEmitAt >= DYNAMIC_EMIT_LOCK_MS;
 
           let resolvedLabel = null;
           let resolvedScore = 0;

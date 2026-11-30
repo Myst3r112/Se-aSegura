@@ -1,7 +1,7 @@
 {
   "format": "layers-model",
   "generatedBy": "keras v2.15.0",
-  "convertedBy": "SenaSegura Pure TFJS Exporter v2.0",
+  "convertedBy": "SenaSegura Pure TFJS Exporter v2.2",
   "modelTopology": {
     "keras_version": "2.15.0",
     "backend": "tensorflow",

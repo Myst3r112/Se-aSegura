@@ -21,7 +21,7 @@
   const DYNAMIC_NUM_FEATURES = 159;
   const VOTE_WINDOW = 6;
 
-  const IGNORED_GLOSSES = new Set(['ix', 'g_r']);
+  const IGNORED_GLOSSES = new Set(['ix', 'g_r', '_fondo_reposo']);
   const SPACE_TOKEN_LABEL = '__space__';
 
   const DYNAMIC_POSE_INDICES = [0, 11, 12, 13, 14, 15, 16];
@@ -624,6 +624,12 @@
     };
 
     const { index: I, middle: M, ring: R, pinky: K } = fingers;
+    const indexLateral = Math.abs(P2[8].x - P2[5].x) > Math.abs(P2[8].y - P2[5].y) * 0.85;
+    const middleLateral = Math.abs(P2[12].x - P2[9].x) > Math.abs(P2[12].y - P2[9].y) * 0.85;
+    const thumbDx = P2[4].x - P2[2].x;
+    const thumbDy = P2[4].y - P2[2].y;
+    const thumbLateral = Math.abs(thumbDx) > Math.abs(thumbDy) * 0.85;
+    const indexThumbParallel = (P2[8].x - P2[5].x) * thumbDx + (P2[8].y - P2[5].y) * thumbDy > 0;
     let id = null;
 
     if (M && R && K && !I && pinchThumbIndex < 0.38) {
@@ -632,6 +638,8 @@
       const avgGap = (rel(8, 12) + rel(12, 16) + rel(16, 20)) / 3;
       const thumbAcrossPalm = thumbToRingMcp < 0.70 || thumbToMiddleMcp < 0.60 || thumbToIndexMcp < 0.56;
       id = thumbAcrossPalm && avgGap < 0.30 ? 'letra_b' : 'palma';
+    } else if (I && M && !R && !K && indexLateral && middleLateral && palm.orientation === 'lateral') {
+      id = 'letra_h';
     } else if (I && M && !R && !K) {
       const tipGapIM = rel(8, 12);
       const latDot =
@@ -649,7 +657,8 @@
       id = 'letra_w';
     } else if (I && !M && !R && !K) {
       const lAngle = angleDeg(W[4], W[2], W[5]);
-      if (thumbSpread && lAngle >= 45 && thumbToIndexMcp > 0.70) id = 'letra_l';
+      if (indexLateral && thumbLateral && indexThumbParallel && thumbToIndexMcp >= 0.62) id = 'letra_g';
+      else if (thumbSpread && lAngle >= 45 && thumbToIndexMcp > 0.70) id = 'letra_l';
       else if (midInfo.reachTip >= 1.04 && rel(4, 12) < 0.42 && rel(4, 16) < 0.54 && !thumbSpread) id = 'letra_d';
       else id = 'indice';
     } else if (!I && !M && !R && K) {
@@ -657,7 +666,10 @@
     } else if (!I && !M && !R && !K) {
       const avgPipCurl = (idxInfo.pipAngle + midInfo.pipAngle) / 2;
       const sideFistOrientation = palm.orientation === 'lateral' || palm.orientation === 'abajo';
-      if (thumbUpHigh) {
+      const indexHook = idxInfo.pipAngle >= 70 && idxInfo.pipAngle <= 138 && idxInfo.dipAngle >= 75 && idxInfo.reachTip > 0.84;
+      if (indexHook && thumbToIndexPip < 0.76) {
+        id = 'letra_x';
+      } else if (thumbUpHigh) {
         id = 'pulgar';
       } else if (pinchThumbIndex < 0.36 && rel(4, 12) < 0.50 && idxInfo.reachTip > 1.06 && avgPipCurl >= 70 && avgPipCurl <= 148) {
         id = 'letra_o';
@@ -918,16 +930,18 @@
     const hands = [{ base: 21, wrist: 84 }, { base: 90, wrist: 153 }];
     const tipOffsets = [4, 8, 12, 16, 20];
     let accumulated = 0;
-    let transitions = 0;
 
     for (let frame = 1; frame < seqBuffer.length; frame += 1) {
       const prev = seqBuffer[frame - 1];
       const next = seqBuffer[frame];
       if (!prev || !next) continue;
+      let frameMotion = 0;
+      let activeHands = 0;
       hands.forEach(({ base, wrist }) => {
         const prevPalm = Math.hypot(prev[base + 66] || 0, prev[base + 67] || 0, prev[base + 68] || 0);
         const nextPalm = Math.hypot(next[base + 66] || 0, next[base + 67] || 0, next[base + 68] || 0);
         if (prevPalm < 0.5 || nextPalm < 0.5) return;
+        activeHands += 1;
         const points = [{ x: wrist, y: wrist + 1, z: wrist + 2, local: false }];
         tipOffsets.forEach((tip) => {
           const index = base + tip * 3;
@@ -940,18 +954,16 @@
           const prevOffsetX = local ? prev[wrist] || 0 : 0;
           const prevOffsetY = local ? prev[wrist + 1] || 0 : 0;
           const prevOffsetZ = local ? prev[wrist + 2] || 0 : 0;
-          accumulated += Math.hypot(
+          frameMotion += Math.hypot(
             ((next[x] || 0) + nextOffsetX) - ((prev[x] || 0) + prevOffsetX),
             ((next[y] || 0) + nextOffsetY) - ((prev[y] || 0) + prevOffsetY),
             ((next[z] || 0) + nextOffsetZ) - ((prev[z] || 0) + prevOffsetZ)
           );
-          transitions += 1;
         });
       });
+      if (activeHands > 0) accumulated += frameMotion / (activeHands * (tipOffsets.length + 1));
     }
-    if (!transitions) return 0;
-    const motion = accumulated / transitions;
-    return motion < 0.01 ? 0 : motion;
+    return accumulated < 0.01 ? 0 : accumulated;
   }
 
   function smoothLandmarksEMA(prevPts, nextPts, alpha = HAND_EMA_ALPHA, jumpResetDist = 0.35) {
@@ -1381,6 +1393,14 @@
     if (label === 'G' || label === 'H') {
       return Boolean(pts && pts[8] && pts[5] && Math.abs(pts[8].x - pts[5].x) > Math.abs(pts[8].y - pts[5].y) * 0.85);
     }
+    if (label === 'C') {
+      return (geom.straightExtendedCount || 0) < 3 &&
+        !(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt) &&
+        !geom.lspUHornsPosture;
+    }
+    if (label === 'X') {
+      return !geom.middleExt && !geom.ringExt && !geom.pinkyExt && (geom.straightExtendedCount || 0) < 2;
+    }
     return true;
   }
 
@@ -1418,12 +1438,22 @@
 
     if (featureMode === 'angles_16d') {
       const priorityGeometry = new Set(['letra_b', 'letra_f', 'letra_l', 'letra_w', 'letra_u', 'letra_y', 'letra_i', 'letra_d', 'letra_v', 'letra_r', 'letra_k']);
-      if (priorityGeometry.has(geometricId) && best.score < 0.88 && isStaticCandidateCoherent(geoLetter, geom, pts)) {
-        return { label: geoLetter, score: 0.80, refined: best.label !== geoLetter };
+      const bestCoherent = isStaticCandidateCoherent(best.label, geom, pts);
+      const geoCoherent = isStaticCandidateCoherent(geoLetter, geom, pts);
+      if (
+        priorityGeometry.has(geometricId) && geoCoherent &&
+        (!bestCoherent || (best.label !== geoLetter && best.score < 0.94))
+      ) {
+        return { label: geoLetter, score: Math.max(0.82, best.score), refined: best.label !== geoLetter };
       }
-      if (!isStaticCandidateCoherent(best.label, geom, pts)) {
+      if (!bestCoherent) {
         const nextValid = pickNextCoherentCandidate(topCandidates, geom, pts, 0.18);
-        if (nextValid) return nextValid;
+        if (nextValid) {
+          if (nextValid.label === geoLetter || nextValid.score > 0.25) {
+            return { ...nextValid, score: Math.max(nextValid.score, 0.74) };
+          }
+          return nextValid;
+        }
         if (geoLetter && /^[A-Y]$/.test(geoLetter) && isStaticCandidateCoherent(geoLetter, geom, pts)) {
           return { label: geoLetter, score: 0.80, refined: true };
         }
@@ -1832,7 +1862,7 @@
           (hand[12] && hand[12].y > w.y + 0.04) ||
           (hand[8] && hand[8].y > w.y + 0.04)
         );
-        if (pointingDown ? (w.y >= 0.92 || elev < 0.05) : (w.y >= 0.89 || elev < 0.12)) {
+        if (pointingDown ? (w.y >= 0.96 || elev < 0.02) : (w.y >= 0.94 || elev < 0.04)) {
           restCount += 1;
         }
       }

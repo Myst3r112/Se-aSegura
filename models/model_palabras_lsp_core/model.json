@@ -1,7 +1,7 @@
 {
   "format": "layers-model",
   "generatedBy": "keras v2.15.0",
-  "convertedBy": "SenaSegura Pure TFJS Exporter v2.0",
+  "convertedBy": "SenaSegura Pure TFJS Exporter v2.2",
   "modelTopology": {
     "keras_version": "2.15.0",
     "backend": "tensorflow",
@@ -336,7 +336,7 @@
               "name": "dense_13",
               "trainable": true,
               "dtype": "float32",
-              "units": 36,
+              "units": 41,
               "activation": "softmax",
               "use_bias": true,
               "kernel_initializer": {
@@ -545,14 +545,14 @@
           "name": "dense_13/kernel",
           "shape": [
             128,
-            36
+            41
           ],
           "dtype": "float32"
         },
         {
           "name": "dense_13/bias",
           "shape": [
-            36
+            41
           ],
           "dtype": "float32"
         }

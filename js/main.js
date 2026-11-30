@@ -1143,7 +1143,7 @@
       if (chatDisclaimer) chatDisclaimer.hidden = isCamera;
       if (quickTemplatesBox) quickTemplatesBox.hidden = isCamera;
       if (consoleDataBox) consoleDataBox.hidden = isCamera;
-      if (consoleStaffEditWrap) consoleStaffEditWrap.hidden = isCamera;
+      if (consoleStaffEditWrap) consoleStaffEditWrap.hidden = isCamera || getVisibleSensitiveFields().length < 2;
       const config = SIM_SECTORS[state.sector] || SIM_SECTORS.Banco;
       const sectorSubtitle = isCamera ? 'Atención general · Comunicación libre LSP' : config.subtitle;
       if (chatSectorLabel) chatSectorLabel.textContent = sectorSubtitle;
@@ -1178,9 +1178,9 @@
       const firstTemplate = config.templates[0];
       const firstButton = quickTemplatesBox.querySelector('[data-template-index="0"]');
       if (firstButton && firstTemplate) {
-        firstButton.textContent = getVisibleSensitiveFields().length > 1
-          ? 'Confirmar DNI y monto'
-          : 'Confirmar mi DNI';
+        firstButton.textContent = state.sector === 'Banco'
+          ? (getVisibleSensitiveFields().length > 1 ? 'Confirmar DNI y monto' : 'Confirmar mi DNI')
+          : firstTemplate.label;
       }
     }
 
@@ -1229,6 +1229,7 @@
       }
 
       if (sensitiveDataActions) sensitiveDataActions.hidden = idle;
+      if (consoleStaffEditWrap) consoleStaffEditWrap.hidden = state.channel === 'camara' || visibleFields.length < 2;
       if (btnEditDni) btnEditDni.hidden = idle || !visibleFields[0];
       const showAmountEdit = !idle && Boolean(visibleFields[1] && visibleFields[1].isAmount);
       if (btnVentanillaEditAmount) btnVentanillaEditAmount.hidden = !showAmountEdit;
@@ -1867,7 +1868,7 @@
         let activeVentanillaEditIdx = 0;
 
         const openVentanillaEdit = (fieldIdx, trigger) => {
-            if (!sensitiveEditForm.hidden) {
+            if (!sensitiveEditForm.hidden && activeVentanillaEditIdx === fieldIdx) {
               closeCitizenDniForm(false);
               return;
             }
@@ -1955,8 +1956,14 @@
 
           const config = SIM_SECTORS[state.sector];
           let sample = config ? config.dictationSample : 'Atención validada en ventanilla.';
-          if (state.sector === 'Banco' && state.sensitiveFields[1] && state.sensitiveFields[1].value) {
-            sample = `Operación bancaria validada por ${state.sensitiveFields[1].value} en ventanilla.`;
+          if (state.channel === 'camara') {
+            sample = 'Atención en ventanilla validada por el personal.';
+          } else if (state.sector === 'Banco') {
+            const visibleFields = getVisibleSensitiveFields();
+            const amountField = visibleFields[1];
+            sample = amountField && amountField.isAmount && amountField.value
+              ? `Operación bancaria validada por ${amountField.value} en ventanilla.`
+              : 'Identidad y trámite bancario validados en ventanilla.';
           }
           const words = sample.split(' ');
           let i = 0;

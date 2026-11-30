@@ -63,6 +63,7 @@
     analyzeTrajectoryMotion,
     analyzeBiomechanics,
     isWristSteady,
+    isHandSettled,
     detectWideArmMotion,
     composeSentence
   } = M;
@@ -2737,9 +2738,11 @@
           if (staticSteady) {
             feedSpellLetter(resolvedLabel, resolvedScore, evalNow, spellAlts);
           } else {
-            resetSpellCandidate();
-            setProgress(0);
-            if (progressLabel) progressLabel.textContent = DEFAULT_PROGRESS_LABEL;
+            if (spellCandidate.label) {
+              resetSpellCandidate();
+              setProgress(0);
+              if (progressLabel) progressLabel.textContent = DEFAULT_PROGRESS_LABEL;
+            }
           }
         })
         .catch((err) => {

@@ -9,12 +9,12 @@
   <link rel="icon" href="../favicon.ico" type="image/x-icon">
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../css/styles.css?v=43">
-  <script src="../js/qr-iso.js?v=43" defer></script>
-  <script src="../js/main.js?v=43" defer></script>
-  <script src="../js/gemini-lsp.js?v=43" defer></script>
-  <script src="../js/vision-math.js?v=43" defer></script>
-  <script src="../js/vision-ai.js?v=43" defer></script>
+  <link rel="stylesheet" href="../css/styles.css?v=44">
+  <script src="../js/qr-iso.js?v=44" defer></script>
+  <script src="../js/main.js?v=44" defer></script>
+  <script src="../js/gemini-lsp.js?v=44" defer></script>
+  <script src="../js/vision-math.js?v=44" defer></script>
+  <script src="../js/vision-ai.js?v=44" defer></script>
 </head>
 <body id="inicio" class="app-page">
   <a class="skip-link" href="#app-main">Saltar al contenido principal</a>
@@ -427,7 +427,7 @@
                   <p class="chat-subtitle" id="sim-chat-sector-label">Banco · Datos de ejemplo</p>
                 </div>
 
-                <div class="chat-messages" id="sim-chat-messages" aria-live="polite">
+                <div class="chat-messages" id="sim-chat-messages" role="log" tabindex="0" aria-live="polite">
                   <div class="chat-bubble chat-bubble-staff">
                     <span class="chat-sender">Personal de ventanilla</span>
                     <p>Por favor, confirma tu DNI y el monto de la operación.</p>
@@ -521,12 +521,12 @@
                 <p class="sim-session-meta">Sesión de demostración · Solo datos ficticios · Sin grabación de video</p>
               </div>
               <div class="sim-network-group">
-                <div class="status-pill">
-                  <img src="../assets/icons/check.svg" alt="" width="20" height="20" class="icon-svg icon-check">
-                  <span id="console-network-label">Red Operativa</span>
-                </div>
                 <button type="button" class="btn-contingency" id="btn-console-sim-alert">
                   Simular alerta crítica
+                </button>
+                <button type="button" class="btn btn-primary btn-console-back-compact" id="btn-console-back">
+                  <img src="../assets/icons/arrow-white.svg" alt="" width="20" height="20" class="icon-svg icon-on-primary">
+                  <span>Volver a Ventanilla</span>
                 </button>
               </div>
             </div>
@@ -542,6 +542,7 @@
               </div>
               <button type="button" class="btn btn-secondary btn-glossary-trigger" id="btn-open-glossary">
                 <span>Consultar Glosario LSP</span>
+                <kbd class="kbd-hint" aria-hidden="true">Alt+G</kbd>
               </button>
             </div>
 
@@ -593,24 +594,32 @@
                 </div>
 
                 <dl class="console-meta-list">
-                  <dt>Rol</dt>
-                  <dd>Intérprete LSP (<span id="console-interpreter-state">Disponible</span>)</dd>
-                  <dt>Prioridad</dt>
-                  <dd id="console-priority-value">Atención de prueba</dd>
-                  <dt>Trámite / Motivo</dt>
-                  <dd class="console-procedure-dd">
-                    <span id="console-procedure-value">Consulta de saldo y retiro</span>
-                    <button
-                      type="button"
-                      class="btn-soft console-procedure-edit-btn"
-                      id="btn-edit-procedure"
-                      aria-expanded="false"
-                      aria-controls="console-procedure-edit-form">
-                      Editar motivo / trámite
-                    </button>
-                  </dd>
-                  <dt>Privacidad</dt>
-                  <dd>Evita repetir datos sensibles en voz alta.</dd>
+                  <div class="console-meta-item">
+                    <dt>Rol</dt>
+                    <dd>Intérprete LSP (<span id="console-interpreter-state">Disponible</span>)</dd>
+                  </div>
+                  <div class="console-meta-item">
+                    <dt>Prioridad</dt>
+                    <dd id="console-priority-value">Atención de prueba</dd>
+                  </div>
+                  <div class="console-meta-item console-meta-item-wide">
+                    <dt>Trámite / Motivo</dt>
+                    <dd class="console-procedure-dd">
+                      <span id="console-procedure-value">Consulta de saldo y retiro</span>
+                      <button
+                        type="button"
+                        class="btn-soft console-procedure-edit-btn"
+                        id="btn-edit-procedure"
+                        aria-expanded="false"
+                        aria-controls="console-procedure-edit-form">
+                        Editar motivo / trámite
+                      </button>
+                    </dd>
+                  </div>
+                  <div class="console-meta-item console-meta-item-wide">
+                    <dt>Privacidad</dt>
+                    <dd>Evita repetir datos sensibles en voz alta.</dd>
+                  </div>
                 </dl>
 
                 <form class="sensitive-edit-form console-procedure-form" id="console-procedure-edit-form" hidden>
@@ -632,7 +641,7 @@
 
                 <div class="console-chat-panel">
                   <p class="console-notes-label" id="console-chat-heading">Mensajes de Ventanilla (en vivo)</p>
-                  <div class="console-chat-feed" id="console-chat-feed" role="log" aria-labelledby="console-chat-heading" aria-live="polite"></div>
+                  <div class="console-chat-feed" id="console-chat-feed" role="log" tabindex="0" aria-labelledby="console-chat-heading" aria-live="polite"></div>
                 </div>
 
                 <div class="console-notes-panel">
@@ -684,10 +693,12 @@
                   <button type="button" class="btn btn-primary" id="btn-console-to-lsp" aria-pressed="true">
                     <svg class="icon-svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12H19M14 17L19 12L14 7"/></svg>
                     <span>Interpretar a LSP</span>
+                    <kbd class="kbd-hint" aria-hidden="true">Alt+1</kbd>
                   </button>
                   <button type="button" class="btn btn-secondary" id="btn-console-to-es" aria-pressed="false">
                     <svg class="icon-svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12H19M14 17L19 12L14 7"/></svg>
                     <span>Voz a funcionario</span>
+                    <kbd class="kbd-hint" aria-hidden="true">Alt+2</kbd>
                   </button>
                   <button type="button" class="btn btn-secondary" id="btn-console-support">
                     <span>Solicitar Apoyo / Transferir</span>
@@ -697,11 +708,6 @@
                 <p class="console-support-notice" id="console-support-notice" hidden role="status" aria-live="polite"></p>
               </div>
             </div>
-
-            <button type="button" class="btn btn-primary" id="btn-console-back">
-              <img src="../assets/icons/arrow-white.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
-              <span>Volver a Ventanilla</span>
-            </button>
           </div>
     </div>
   </main>

@@ -912,11 +912,17 @@
         container.textContent = '';
         state.chatMessages.forEach((msg) => {
           const bubble = document.createElement('div');
-          bubble.className = `chat-bubble${msg.type === 'user' ? ' chat-bubble-user' : ''}`;
+          bubble.className = `chat-bubble ${msg.type === 'user' ? 'chat-bubble-user' : 'chat-bubble-staff'}`;
 
           const senderEl = document.createElement('span');
           senderEl.className = 'chat-sender';
           senderEl.textContent = msg.sender;
+          if (msg.time) {
+            const timeEl = document.createElement('span');
+            timeEl.className = 'chat-time';
+            timeEl.textContent = msg.time;
+            senderEl.appendChild(timeEl);
+          }
 
           const textEl = document.createElement('p');
           textEl.textContent = msg.text;
@@ -959,7 +965,8 @@
     }
 
     function appendMessage(sender, text, type = 'staff') {
-      state.chatMessages.push({ sender, text, type });
+      const time = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', hour12: false });
+      state.chatMessages.push({ sender, text, type, time });
       renderChat();
       updateInterpreterCaption();
     }
@@ -1241,15 +1248,23 @@
 
       if (consoleDataBox) {
         consoleDataBox.textContent = '';
-        fields.forEach((field) => {
-          const p = document.createElement('p');
-          p.textContent = `${field.shortLabel || field.label}: ${field.value}`;
-          consoleDataBox.appendChild(p);
-        });
+        if (idle) {
+          const idleNote = document.createElement('p');
+          idleNote.className = 'sensitive-idle-note';
+          idleNote.textContent = 'Sin sesión activa en ventanilla todavía.';
+          consoleDataBox.appendChild(idleNote);
+        } else {
+          fields.forEach((field) => {
+            const p = document.createElement('p');
+            p.textContent = `${field.shortLabel || field.label}: ${field.value}`;
+            consoleDataBox.appendChild(p);
+          });
+        }
       }
 
       if (sensitiveDataActions) sensitiveDataActions.hidden = idle;
-      if (consoleStaffEditWrap) consoleStaffEditWrap.hidden = state.channel === 'camara' || visibleFields.length < 2;
+      if (quickTemplatesBox) quickTemplatesBox.hidden = state.channel === 'camara' || idle;
+      if (consoleStaffEditWrap) consoleStaffEditWrap.hidden = state.channel === 'camara' || idle || visibleFields.length < 2;
       if (btnEditDni) btnEditDni.hidden = idle || !visibleFields[0];
       const showAmountEdit = !idle && Boolean(visibleFields[1] && visibleFields[1].isAmount);
       if (btnVentanillaEditAmount) btnVentanillaEditAmount.hidden = !showAmountEdit;
@@ -1999,6 +2014,29 @@
           updateTurnLabels();
         });
       }
+
+      document.addEventListener('keydown', (e) => {
+        if (state.simView !== 'consola') return;
+        const target = e.target;
+        const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || (target && target.isContentEditable)) {
+          return;
+        }
+        if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+
+        if (e.key === '1') {
+          e.preventDefault();
+          state.turnDirection = 'lsp';
+          updateTurnLabels();
+        } else if (e.key === '2') {
+          e.preventDefault();
+          state.turnDirection = 'funcionario';
+          updateTurnLabels();
+        } else if (e.key && e.key.toLowerCase() === 'g' && btnOpenGlossary) {
+          e.preventDefault();
+          btnOpenGlossary.click();
+        }
+      });
 
       if (consoleProcedureEditForm && consoleProcedureInput) {
         if (btnEditProcedure) {

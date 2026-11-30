@@ -89,11 +89,11 @@
   const CONFIRM_MS = 320;
   const CONFIRM_FAST_MS = 210;
   const CONFIRM_INDEX_MS = 520;
-  const CONFIRM_SPELL_MS = 330;
+  const CONFIRM_SPELL_MS = 500;
   const COOLDOWN_MS = 900;
   const DYNAMIC_REPEAT_COOLDOWN_MS = 1600;
   const SPELL_COOLDOWN_MS = 450;
-  const SAME_LETTER_COOLDOWN_MS = 1350;
+  const SAME_LETTER_COOLDOWN_MS = 2200;
   const GRACE_MS = 180;
   const HAND_DROPOUT_GRACE_FRAMES = 8;
   const POSE_DROPOUT_GRACE_FRAMES = 8;
@@ -125,7 +125,8 @@
   const MIN_FRAME_INTERVAL_MS = 16;
   const AUX_DETECT_STRIDE = 3;
   const MOTION_WINDOW = 24;
-  const DYNAMIC_STREAK_REQUIRED = 2;
+  const DYNAMIC_STREAK_REQUIRED = 3;
+  const CONFIRM_MS_TWO_HANDS = 650;
   const AUTO_SEND_PAUSE_MS = 3200;
   const AUTO_POLISH_DEBOUNCE_MS = 800;
   const LOAD_TIMEOUT_MS = 30000;
@@ -637,6 +638,7 @@
     analyzeBiomechanics,
     detectWideArmMotion,
     isWristSteady,
+    isHandSettled,
     humanizeGloss,
     composeSentence,
     loadTfModels,
@@ -768,6 +770,7 @@
     const voteBuffer = [];
     const dynamicSeqBuffer = [];
     const spellTrackBuffer = [];
+    const twoHandSettleBuffer = [];
     const detection = { id: null, since: 0, lastSeen: 0, confirmed: false, scoreSum: 0, scoreN: 0, meta: null };
     const dynCandidate = { id: null, streak: 0, lastProb: 0, since: 0 };
     const spellCandidate = { label: null, since: 0, lastSeen: 0, confirmed: false, scoreSum: 0, scoreN: 0, alts: null };
@@ -1047,6 +1050,7 @@
       detection.scoreSum = 0;
       detection.scoreN = 0;
       detection.meta = null;
+      twoHandSettleBuffer.length = 0;
       resetDynamicCandidate();
       resetSpellCandidate();
       dynamicEvalCounter = 0;
@@ -1846,6 +1850,41 @@
       return `Enfoque: “${label1}” (${p1}%)`;
     }
 
+    function areTwoHandsSettled(handEntries, aspect) {
+      if (!Array.isArray(handEntries) || handEntries.length !== 2) {
+        twoHandSettleBuffer.length = 0;
+        return false;
+      }
+      const pointIndices = [0, 8, 12, 20];
+      const points = [];
+      let palmSum = 0;
+      handEntries.forEach((entry) => {
+        const hand = entry.landmarks;
+        palmSum += Math.hypot((hand[9].x - hand[0].x) * aspect, hand[9].y - hand[0].y);
+        pointIndices.forEach((idx) => points.push({ x: hand[idx].x * aspect, y: hand[idx].y }));
+      });
+      twoHandSettleBuffer.push({ points, palmSize: palmSum / 2 || 0.1 });
+      if (twoHandSettleBuffer.length > 4) twoHandSettleBuffer.shift();
+      if (twoHandSettleBuffer.length < 4) return false;
+
+      const avgPalm = twoHandSettleBuffer.reduce((sum, frame) => sum + frame.palmSize, 0) / twoHandSettleBuffer.length;
+      const maxTravel = 0.14 * (avgPalm || 0.1);
+      for (let idx = 0; idx < points.length; idx += 1) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        twoHandSettleBuffer.forEach((frame) => {
+          minX = Math.min(minX, frame.points[idx].x);
+          maxX = Math.max(maxX, frame.points[idx].x);
+          minY = Math.min(minY, frame.points[idx].y);
+          maxY = Math.max(maxY, frame.points[idx].y);
+        });
+        if (Math.hypot(maxX - minX, maxY - minY) > maxTravel) return false;
+      }
+      return true;
+    }
+
     function evaluateComplementaryLspGestures(
       handEntries,
       allWorldLandmarks,
@@ -1873,7 +1912,8 @@
         return { id: classified.id, score: classified.score || 0.85, palm };
       });
       const resolved = resolveMultiHandGesture(classifiedHands, detection.id, { spatial, nonManual, trajectory });
-      const twoHandAllowed = handEntries.length === 2 && !dynActive &&
+      const twoHandsStable = handEntries.length === 2 && areTwoHandsSettled(handEntries, aspect);
+      const twoHandAllowed = handEntries.length === 2 && twoHandsStable && !bio.inRestZone && !dynActive &&
         ['dni', 'dos_palmas', 'dos_pulgares'].includes(resolved && resolved.id);
       const bodyZone = spatial && spatial.zone && !['espacio_neutro', 'neutro', 'desconocido'].includes(spatial.zone);
       const oneHandAllowed = handEntries.length === 1 && !spellingSessionActive && !dynActive && bodyZone &&
@@ -1915,7 +1955,8 @@
         timestamp: now
       });
       if (COMPLEMENTARY_GESTURE_IDS.has(voted.id)) {
-        feedGesture(voted.id, voted.score || 0.85, now, { meta });
+        const targetMs = voted.id === 'dos_palmas' ? CONFIRM_MS_TWO_HANDS : null;
+        feedGesture(voted.id, voted.score || 0.85, now, { meta, targetMs });
       }
     }
 
@@ -1924,7 +1965,20 @@
       const dynEntry = tfModels && tfModels.dynamic;
       if (!dynEntry || !dynEntry.model || !window.tf) return;
 
-      const { pauseWordDispatch = false, quickSteady = false, wideArmMotion = false } = options;
+      const { pauseWordDispatch = false, wideArmMotion = false } = options;
+      if (pauseWordDispatch) {
+        dynamicSeqBuffer.length = 0;
+        dynamicMotionEpoch += 1;
+        resetDynamicCandidate();
+        return;
+      }
+      if (handCount === 1 && !wideArmMotion) {
+        dynamicSeqBuffer.length = 0;
+        dynamicMotionEpoch += 1;
+        resetDynamicCandidate();
+        return;
+      }
+
       const meta = dynEntry.metadata || {};
       const seqLen = meta.sequenceLength || DYNAMIC_SEQ_LEN;
       const numFeat = meta.numFeatures || DYNAMIC_NUM_FEATURES;
@@ -1941,18 +1995,6 @@
       if (dynamicSeqBuffer.length >= seqLen) dynamicSeqBuffer.shift();
       dynamicSeqBuffer.push(vec);
 
-      if (pauseWordDispatch) {
-        dynamicMotionEpoch += 1;
-        resetDynamicCandidate();
-        return;
-      }
-
-      if (handCount === 1 && !wideArmMotion && (quickSteady || bio.activity === 'estatico')) {
-        dynamicMotionEpoch += 1;
-        resetDynamicCandidate();
-        return;
-      }
-
       if (dynamicSeqBuffer.length < seqLen) {
         if (!spellPossible || (!spellCandidate.label && handCount >= 2)) {
           setProgress((dynamicSeqBuffer.length / seqLen) * 0.4);
@@ -1963,7 +2005,8 @@
         return;
       }
 
-      if (computeDynamicSequenceMotion(dynamicSeqBuffer) < 0.32) {
+      const minMotion = handCount === 1 ? 0.58 : 0.36;
+      if (computeDynamicSequenceMotion(dynamicSeqBuffer) < minMotion) {
         dynamicMotionEpoch += 1;
         resetDynamicCandidate();
         return;
@@ -2012,6 +2055,8 @@
           ) return;
           const evalNow = performance.now();
 
+          const backgroundClass = meta.backgroundClass || '_fondo_reposo';
+          let backgroundProbability = 0;
           let rawBestIdx = -1;
           let rawBestProb = -1;
           let bestIdx = -1;
@@ -2021,6 +2066,7 @@
 
           for (let i = 0; i < probs.length; i += 1) {
             const p = probs[i];
+            if (labels[i] === backgroundClass) backgroundProbability = p;
             if (p > rawBestProb) {
               rawBestProb = p;
               rawBestIdx = i;
@@ -2040,8 +2086,7 @@
           }
 
           const topRawLabel = rawBestIdx >= 0 ? labels[rawBestIdx] : '';
-          const backgroundClass = meta.backgroundClass || '_fondo_reposo';
-          if (topRawLabel === backgroundClass) {
+          if (backgroundProbability >= 0.22 || topRawLabel === backgroundClass) {
             resetDynamicCandidate();
             return;
           }
@@ -2140,6 +2185,9 @@
       } else if (spellCandidate.label && now - spellCandidate.lastSeen < GRACE_MS) {
         // Mantiene progreso ante micro-parpadeos
       } else {
+        if (spellCandidate.label && spellCandidate.label !== label && spellCandidate.label !== SPACE_TOKEN_LABEL) {
+          delete lastAddedAt[`spell:${spellCandidate.label}`];
+        }
         spellCandidate.label = label;
         spellCandidate.since = now;
         spellCandidate.lastSeen = now;
@@ -2169,9 +2217,9 @@
         const isSpace = spellCandidate.label === SPACE_TOKEN_LABEL;
         const tokenId = `spell:${spellCandidate.label}`;
         const last = lastAddedAt[tokenId];
-        const prevTok = sentenceTokens.length > 0 ? sentenceTokens[sentenceTokens.length - 1] : null;
-        const isSameAsLastToken = Boolean(prevTok && prevTok.id === tokenId);
-        const requiredCooldownMs = isSameAsLastToken ? SAME_LETTER_COOLDOWN_MS : SPELL_COOLDOWN_MS;
+        const requiredCooldownMs = isSpace
+          ? SPELL_COOLDOWN_MS
+          : (typeof last === 'number' ? SAME_LETTER_COOLDOWN_MS : SPELL_COOLDOWN_MS);
         const canSpace =
           !isSpace || (sentenceTokens.length > 0 && sentenceTokens[sentenceTokens.length - 1].kind !== 'space');
 
@@ -2369,7 +2417,8 @@
             (ENIE_COMPATIBLE_LABELS.has(lastStaticConfirmed.label) && evalNow - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS)
           );
       const eniePostureOk = foldedNMPosture && compatibleEnieHistory && !activeIncompatible;
-      const enieGruStrong = pEnie >= ENIE_GRU_MIN_CONF && motion.spanX >= 0.18 * lastPalmNow;
+      const enieGruStrong = motion.enieMotionOk && motion.reversals >= 2 &&
+        motion.spanX >= 0.24 * lastPalmNow && pEnie >= ENIE_GRU_MIN_CONF;
       const enieHybridConsensus = motion.enieMotionOk && pEnie >= 0.52 && motion.spanX >= 0.28 * lastPalmNow && motion.reversals >= 3;
 
       if (eniePostureOk && pStatic < 0.75 && (enieGruStrong || enieHybridConsensus)) {
@@ -2415,13 +2464,15 @@
         const jPostureOk = Boolean(
           !postures.indexExt &&
           !postures.lspUHornsPosture &&
+          !postures.yThumbPinkyPosture &&
           !jActiveIncompatible &&
           (postures.pinkyOnlyExtended ||
             (hasStaticCandidate(new Set(['I']), 0.30) && !postures.middleExt && !postures.ringExt) ||
             (lastStaticConfirmed.label === 'I' && evalNow - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS))
         );
-        const jGruStrong = pJ >= ZJ_GRU_MIN_CONF && motion.dropY >= 0.18 * lastPalmNow;
-        const jHybridConsensus = motion.jMotionOk && pJ >= 0.30;
+        const jMotionOk = motion.dropY >= 0.32 * lastPalmNow && Math.abs(motion.hookDx) >= 0.18 * lastPalmNow;
+        const jGruStrong = pJ >= ZJ_GRU_MIN_CONF && jMotionOk;
+        const jHybridConsensus = motion.jMotionOk && pJ >= 0.30 && jMotionOk;
         if (jPostureOk && pStatic < 0.70 && (jGruStrong || jHybridConsensus)) {
           const jScore = Math.max(pJ, jGruStrong ? ZJ_GRU_MIN_CONF : 0.72);
           matchedDyn = {
@@ -2545,6 +2596,7 @@
       const features = standardizeFeatures(rawFeatures, meta.scalerMean, meta.scalerStd);
       const tokenAtCall = sessionToken;
       const epochAtCall = trajEpoch;
+      const spellTrackSnapshot = spellTrackBuffer.slice(-5);
       const ptsSnapshot = Array.isArray(pts) ? pts.map((p) => ({ x: p.x, y: p.y, z: p.z })) : null;
       const posturesSnapshot = detectCanonicalHandPostures(ptsSnapshot);
       const geometricId = classifyHand(
@@ -2620,7 +2672,10 @@
             recentStaticHistory.shift();
           }
 
-          const staticSteady = isWristSteady(spellTrackBuffer, 4) || steadyAtCall;
+          const staticSteady = (
+            isWristSteady(spellTrackBuffer, 5) && isHandSettled(spellTrackBuffer) &&
+            isWristSteady(spellTrackSnapshot, 5) && isHandSettled(spellTrackSnapshot)
+          ) || false;
           const staticAllowed = staticSteady && evalNow - lastDynamicEmitAt >= DYNAMIC_EMIT_LOCK_MS;
 
           let resolvedLabel = null;
@@ -2679,7 +2734,13 @@
               spellAlts.push({ label: cand.label, score: Number(cand.score.toFixed(3)) });
             }
           });
-          feedSpellLetter(resolvedLabel, resolvedScore, evalNow, spellAlts);
+          if (staticSteady) {
+            feedSpellLetter(resolvedLabel, resolvedScore, evalNow, spellAlts);
+          } else {
+            resetSpellCandidate();
+            setProgress(0);
+            if (progressLabel) progressLabel.textContent = DEFAULT_PROGRESS_LABEL;
+          }
         })
         .catch((err) => {
           console.warn('[Cámara IA · Alfabeto Estático]', err);
@@ -2728,6 +2789,9 @@
 
       smoothedHandSlots.Left = null;
       smoothedHandSlots.Right = null;
+      if (lastStaticConfirmed.label) delete lastAddedAt[`spell:${lastStaticConfirmed.label}`];
+      lastStaticConfirmed.label = null;
+      lastStaticConfirmed.at = 0;
       smoothedWorldSlots.Left = null;
       smoothedWorldSlots.Right = null;
       trailPoints.length = 0;
@@ -2936,7 +3000,7 @@
       };
 
       evaluateDynamicWordsTf(smoothedResults, now, handEntries.length, bio, {
-        pauseWordDispatch: handEntries.length === 1 && quickSteady && !wideArmMotion,
+        pauseWordDispatch: spellingSessionActive,
         quickSteady,
         wideArmMotion
       });
@@ -3083,7 +3147,7 @@
       runGeometricFallbackFlow(handEntries, allWorldLandmarks, allHandedness, poseForFrame, bio, aspect, now);
     }
 
-    function feedGesture(id, score, now, { fastConfirm = false, meta = null } = {}) {
+    function feedGesture(id, score, now, { fastConfirm = false, meta = null, targetMs: minConfirmMs = null } = {}) {
       if (id && id === detection.id) {
         detection.lastSeen = now;
         detection.scoreSum += score;
@@ -3112,7 +3176,7 @@
         progressLabel.textContent = `Confirmando: ${activeGesture.label}…`;
       }
 
-      let targetMs = CONFIRM_MS;
+      let targetMs = Number.isFinite(minConfirmMs) && minConfirmMs > 0 ? minConfirmMs : CONFIRM_MS;
       if (fastConfirm) targetMs = CONFIRM_FAST_MS;
       else if (detection.id === 'indice') targetMs = CONFIRM_INDEX_MS;
       const progress = Math.min(1, (now - detection.since) / targetMs);

@@ -676,8 +676,8 @@
       if (indexLateral && thumbLateral && indexThumbParallel && thumbToIndexMcp >= 0.62) id = 'letra_g';
       else if (p3.thumbAbductedL) id = 'letra_l';
       else id = 'letra_d';
-    } else if (!I && !M && !R && K) {
-      id = p3.yThumbPinkyPosture ? 'letra_y' : 'letra_i';
+    } else if (!I && !M && !R && (K || (p3 && p3.yThumbPinkyPosture))) {
+      id = (p3 && p3.yThumbPinkyPosture) ? 'letra_y' : 'letra_i';
     } else if (!I && !M && !R && !K) {
       const avgPipCurl = (idxInfo.pipAngle + midInfo.pipAngle) / 2;
       const sideFistOrientation = palm.orientation === 'lateral' || palm.orientation === 'abajo';
@@ -687,6 +687,14 @@
         id = 'letra_x';
       } else if (thumbUpHigh) {
         id = 'pulgar';
+      } else if (p3 && p3.cArcPosture) {
+        id = 'letra_c';
+      } else if (p3 && p3.oPinchPosture) {
+        id = 'letra_o';
+      } else if (p3 && p3.sFistOverThumbPosture) {
+        id = 'letra_s';
+      } else if (p3 && p3.eClawPosture) {
+        id = 'letra_e';
       } else if (pinchThumbIndex < 0.36 && rel(4, 12) < 0.50 && idxInfo.reachTip > 1.06 && avgPipCurl >= 70 && avgPipCurl <= 148) {
         id = 'letra_o';
       } else if (pinchThumbIndex >= 0.42 && pinchThumbIndex <= 1.35 && idxInfo.reachTip > 1.12 && midInfo.reachTip > 1.12 && rel(8, 12) < 0.46 && rel(4, 0) > 1.02) {
@@ -878,6 +886,7 @@
     }
 
     const validCandidates = [];
+    const singleHandDetected = safeLandmarks.length === 1;
     for (let i = 0; i < safeLandmarks.length; i += 1) {
       const lm = safeLandmarks[i];
       if (!Array.isArray(lm) || lm.length < 10 || !lm[0] || !lm[9]) continue;
@@ -885,9 +894,24 @@
       const wx = lm[0].x;
       const wy = lm[0].y;
       const palmSize = Math.hypot((lm[9].x - wx) * ax, lm[9].y - wy);
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let k = 0; k < lm.length; k += 1) {
+        const pt = lm[k];
+        if (!pt) continue;
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      const handBBoxSpan = Number.isFinite(minX)
+        ? Math.hypot((maxX - minX) * ax, maxY - minY)
+        : 0;
+      const handScale = Math.max(palmSize, handBBoxSpan * 0.52);
 
       if (hasValidPose) {
-        if (palmSize < Math.max(0.055, shoulderSpan * 0.21)) continue;
         if (wx < activeMinX || wx > activeMaxX || wy < activeMinY || wy > activeMaxY) continue;
         if (armAnchors.length > 0) {
           let minAnchorDist = Infinity;
@@ -896,10 +920,18 @@
             const d = Math.hypot((wx - a.x) * ax, wy - a.y);
             if (d < minAnchorDist) minAnchorDist = d;
           }
-          if (minAnchorDist > Math.max(0.32, shoulderSpan * 1.05)) continue;
+          const maxAnchorDist = singleHandDetected
+            ? Math.max(0.36, shoulderSpan * 1.10)
+            : Math.max(0.32, shoulderSpan * 1.05);
+          if (minAnchorDist > maxAnchorDist) continue;
+        }
+        if (singleHandDetected) {
+          if (handScale < 0.048) continue;
+        } else if (handScale < Math.max(0.055, shoulderSpan * 0.21)) {
+          continue;
         }
       } else {
-        if (palmSize < 0.072) continue;
+        if (handScale < 0.072) continue;
         if (wx < 0.06 || wx > 0.94 || wy < 0.05 || wy > 0.95) continue;
       }
 
@@ -915,13 +947,14 @@
         worldLandmarks: safeWorlds[i] || null,
         handedness: safeHandedness[i] || null,
         palmSize,
+        handScale,
         handScore,
         normSide,
         torsoDist
       });
     }
 
-    validCandidates.sort((a, b) => b.palmSize - a.palmSize);
+    validCandidates.sort((a, b) => b.handScale - a.handScale);
 
     const kept = [];
     if (validCandidates.length > 0) {
@@ -929,7 +962,7 @@
       kept.push(first);
       for (let i = 1; i < validCandidates.length && kept.length < 2; i += 1) {
         const cand = validCandidates[i];
-        if (first.palmSize > 0 && cand.palmSize / first.palmSize < 0.64) continue;
+        if (first.handScale > 0 && cand.handScale / first.handScale < 0.64) continue;
         if (
           cand.normSide === first.normSide &&
           first.handScore >= 0.72 &&
@@ -1465,6 +1498,8 @@
         yThumbPinkyPosture: false,
         cArcPosture: false,
         oPinchPosture: false,
+        sFistOverThumbPosture: false,
+        eClawPosture: false,
         thumbAbductedL: false,
         indexRealDown: false,
         middleRealDown: false,
@@ -1480,6 +1515,9 @@
         lspMDownPosture: false,
         lspNDownPosture: false,
         straightExtendedCount: 0,
+        idxAng: 0,
+        midAng: 0,
+        thumbToIndexTip: 0,
         middleToRingDist: 0,
         middleBelowRingY: 0,
         twoFingerSpan: 0,
@@ -1549,17 +1587,20 @@
     const thumbBetweenDown = dist3(pts[4], pts[10]) <= 0.56 && dist3(pts[4], pts[6]) <= 0.68;
 
     const lspMDownPosture = indexRealDown && middleRealDown && ringRealDown && !pinkyRealDown && ringMatchedMidY;
+    const pMiddleDown = middleRealDown || (midAng >= 110 && pts[12].y > pts[10].y + 0.08 && dist3(pts[12], pts[9]) >= 0.48);
     const pointingDownTwoFingers =
       handPointingDown &&
-      middleRealDown &&
+      !lspMDownPosture &&
+      pMiddleDown &&
       !ringRealDown &&
       !pinkyRealDown &&
-      ((!indexRealDown && idxAng >= 115 && dist3(pts[8], pts[5]) >= 0.55) ||
+      ((!indexRealDown && idxAng >= 108 && dist3(pts[8], pts[5]) >= 0.50) ||
         (indexRealDown && (twoFingerSpan >= knuckleSpan * 1.48 || (pts[12].y - pts[8].y) >= 0.24 || thumbBetweenDown)));
     const lspNDownPosture = indexRealDown && middleRealDown && !ringRealDown && !pinkyRealDown && !pointingDownTwoFingers;
     const pointingDownIndexThumb =
       handPointingDown &&
       indexRealDown &&
+      (middleCurled || midAng <= 108) &&
       !middleRealDown &&
       !ringRealDown &&
       !pinkyRealDown &&
@@ -1595,23 +1636,90 @@
     );
     const thumbToIndexTip = dist3(pts[4], pts[8]);
     const thumbToMidTip = dist3(pts[4], pts[12]);
-    const cArcPosture = !lspMDownPosture && !lspNDownPosture && !indexExt && !middleExt && !ringExt && !pinkyExt &&
-      thumbToIndexTip >= 0.38 && thumbToIndexTip <= 1.15 && idxAng >= 75 && idxAng <= 155 && midAng >= 75 && midAng <= 155;
-    const oPinchPosture = !indexExt && !middleExt && thumbToIndexTip < 0.36 && thumbToMidTip < 0.45;
-    const thumbAbductedL =
-      angleDeg(pts[1], pts[2], pts[4]) >= 134 &&
-      dist3(pts[4], pts[5]) >= 0.70 &&
-      dist3(pts[4], pts[9]) >= 0.88 &&
-      thumbToMidTip >= 0.72 &&
-      dist3(pts[4], pts[17]) >= 1.08;
+    const minThumbTipArc = Math.min(thumbToIndexTip, thumbToMidTip);
+    const middleThreeTucked =
+      dist3(pts[8], pts[0]) < 1.08 &&
+      dist3(pts[12], pts[0]) < 1.08 &&
+      dist3(pts[16], pts[0]) < 1.08 &&
+      (pts[20].y < pts[16].y - 0.10 || dist3(pts[20], pts[0]) > dist3(pts[16], pts[0]) * 1.16);
+    const pinkyOpenForY = pinkyAng >= 122 && dist3(pts[20], pts[0]) > dist3(pts[18], pts[0]) * 1.12;
     const yThumbPinkyPosture =
-      pinkyExt &&
+      (pinkyExt || pinkyOpenForY) &&
       !indexExt &&
       !middleExt &&
       !ringExt &&
+      middleThreeTucked &&
       dist3(pts[4], pts[5]) >= 0.52 &&
-      dist3(pts[4], pts[10]) >= 0.56 &&
-      dist3(pts[4], pts[17]) >= 0.95;
+      dist3(pts[4], pts[10]) >= 0.58 &&
+      dist3(pts[4], pts[17]) >= 0.92;
+    const fingersParallelArch =
+      !lspMDownPosture &&
+      !lspNDownPosture &&
+      !yThumbPinkyPosture &&
+      !lspUHornsPosture &&
+      !indexExt &&
+      !middleExt &&
+      !ringExt &&
+      idxAng >= 72 &&
+      idxAng <= 156 &&
+      midAng >= 72 &&
+      midAng <= 156 &&
+      dist3(pts[8], pts[0]) >= 0.92 &&
+      dist3(pts[12], pts[0]) >= 0.92;
+    const oPinchPosture =
+      !indexExt &&
+      !middleExt &&
+      !ringExt &&
+      !yThumbPinkyPosture &&
+      minThumbTipArc <= 0.50 &&
+      thumbToIndexTip <= 0.56;
+    const cArcPosture =
+      fingersParallelArch &&
+      thumbToIndexTip >= 0.54 &&
+      minThumbTipArc >= 0.48 &&
+      thumbToIndexTip <= 1.25;
+    const sFistOverThumbPosture =
+      !indexExt &&
+      !middleExt &&
+      !ringExt &&
+      !pinkyExt &&
+      !handPointingDown &&
+      !cArcPosture &&
+      !oPinchPosture &&
+      dist3(pts[8], pts[0]) < 1.00 &&
+      dist3(pts[12], pts[0]) < 1.00 &&
+      dist3(pts[16], pts[0]) < 1.00 &&
+      dist3(pts[4], pts[10]) <= 0.48 &&
+      pts[4].y <= Math.max(pts[8].y, pts[12].y) + 0.05 &&
+      dist3(pts[4], pts[5]) < 0.62;
+    const eClawPosture =
+      !indexExt &&
+      !middleExt &&
+      !ringExt &&
+      !pinkyExt &&
+      !handPointingDown &&
+      !sFistOverThumbPosture &&
+      pts[4].y > pts[8].y + 0.06 &&
+      pts[4].y > pts[12].y + 0.06 &&
+      dist3(pts[4], pts[10]) >= 0.42;
+    const thumbAng = angleDeg(pts[1], pts[2], pts[4]);
+    const palmAxis = {
+      x: pts[5].x - pts[17].x,
+      y: pts[5].y - pts[17].y,
+      z: (pts[5].z || 0) - (pts[17].z || 0)
+    };
+    const palmAxisLen = Math.max(0.001, Math.hypot(palmAxis.x, palmAxis.y, palmAxis.z));
+    const thumbLatProj = (
+      (pts[4].x - pts[5].x) * palmAxis.x +
+      (pts[4].y - pts[5].y) * palmAxis.y +
+      ((pts[4].z || 0) - (pts[5].z || 0)) * palmAxis.z
+    ) / palmAxisLen;
+    const thumbAbductedL =
+      thumbAng >= 136 &&
+      thumbLatProj >= 0.28 &&
+      dist3(pts[4], pts[10]) >= 0.78 &&
+      dist3(pts[4], pts[12]) >= 0.85 &&
+      dist3(pts[4], pts[17]) >= 1.12;
     const enieFoldedPosture = Boolean(lspNDownPosture ||
       (ringCurled && pinkyCurled && !indexExtendedStraight && !middleExtendedStraight &&
         !lspMDownPosture && !pinkyExt && !yThumbPinkyPosture));
@@ -1633,6 +1741,8 @@
       yThumbPinkyPosture,
       cArcPosture,
       oPinchPosture,
+      sFistOverThumbPosture,
+      eClawPosture,
       thumbAbductedL,
       indexRealDown,
       middleRealDown,
@@ -1648,6 +1758,9 @@
       lspMDownPosture,
       lspNDownPosture,
       straightExtendedCount,
+      idxAng,
+      midAng,
+      thumbToIndexTip,
       middleToRingDist,
       middleBelowRingY,
       twoFingerSpan,
@@ -1660,7 +1773,17 @@
     if (!label) return false;
     if (label === 'M') return Boolean(geom.lspMDownPosture);
     if (label === 'N') return Boolean(geom.lspNDownPosture);
-    if (label === 'O') return Boolean(geom.oPinchPosture);
+    if (label === 'O') {
+      return Boolean(
+        !geom.indexExt &&
+        !geom.middleExt &&
+        !geom.ringExt &&
+        !geom.yThumbPinkyPosture &&
+        !geom.lspMDownPosture &&
+        !geom.lspNDownPosture &&
+        (geom.oPinchPosture || (geom.thumbToIndexTip <= 0.62 && !geom.eClawPosture && !geom.sFistOverThumbPosture))
+      );
+    }
     if (['A', 'E', 'S', 'T'].includes(label)) {
       return (geom.straightExtendedCount || 0) < 2 && !(geom.indexExt && geom.middleExt);
     }
@@ -1677,15 +1800,30 @@
     if (label === 'U') return Boolean(geom.lspUHornsPosture);
     if (label === 'Y') return Boolean(geom.yThumbPinkyPosture);
     if (label === 'I') return Boolean(geom.pinkyExt && !geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.yThumbPinkyPosture);
-    if (label === 'P') return Boolean(geom.pointingDownTwoFingers);
+    if (label === 'P') {
+      return Boolean(
+        geom.pointingDownTwoFingers ||
+        (geom.handPointingDown &&
+          geom.idxAng >= 105 &&
+          geom.midAng >= 105 &&
+          !geom.ringRealDown &&
+          !geom.pinkyRealDown &&
+          !geom.lspMDownPosture)
+      );
+    }
     if (label === 'Q') return Boolean(geom.pointingDownIndexThumb);
     if (label === 'H') return Boolean(geom.indexExt && geom.middleExt && !geom.ringExt && !geom.pinkyExt &&
       geom.indexLateral && geom.middleLateral);
     if (label === 'G') return Boolean(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt && geom.indexLateral);
     if (label === 'C') {
-      return (geom.cArcPosture || false) && (geom.straightExtendedCount || 0) < 3 &&
-        !(geom.indexExt && !geom.middleExt && !geom.ringExt && !geom.pinkyExt) &&
-        !geom.lspUHornsPosture && !geom.lspMDownPosture && !geom.lspNDownPosture;
+      return Boolean(
+        !geom.lspUHornsPosture &&
+        !geom.lspMDownPosture &&
+        !geom.lspNDownPosture &&
+        !geom.yThumbPinkyPosture &&
+        (geom.straightExtendedCount || 0) < 3 &&
+        !geom.oPinchPosture
+      );
     }
     if (label === 'X') {
       return !geom.middleExt && !geom.ringExt && !geom.pinkyExt && (geom.straightExtendedCount || 0) < 2 &&
@@ -1734,6 +1872,8 @@
       ]);
       const bestCoherent = isStaticCandidateCoherent(best.label, geom, pts);
       const geoCoherent = isStaticCandidateCoherent(geoLetter, geom, pts);
+      const lockStrongO = best.label === 'O' && best.score >= 0.72 && bestCoherent;
+      const lockStrongP = best.label === 'P' && best.score >= 0.72 && bestCoherent;
       const geometryException = Boolean(
         (geom.lspUHornsPosture && geoLetter === 'U' && ['U', 'V', 'R', 'K'].includes(best.label)) ||
         (geom.kThumbBetweenPosture && geoLetter === 'K' && ['K', 'V', 'R', 'P'].includes(best.label)) ||
@@ -1742,14 +1882,18 @@
           ['M', 'N', 'P', 'Q'].includes(geoLetter) && ['M', 'N', 'P', 'Q', 'K', 'V'].includes(best.label)) ||
         (geom.thumbAbductedL && geoLetter === 'L' && best.label === 'D') ||
         (!geom.thumbAbductedL && geoLetter === 'D' && best.label === 'L') ||
-        (geom.yThumbPinkyPosture && geoLetter === 'Y' && best.label === 'I') ||
+        (geom.yThumbPinkyPosture && geoLetter === 'Y') ||
         (!geom.yThumbPinkyPosture && geoLetter === 'I' && best.label === 'Y') ||
         (geom.indexLateral && geom.middleLateral && geoLetter === 'H' && best.label === 'V') ||
-        ((geom.cArcPosture && geoLetter === 'C' && best.label === 'O') ||
-          (geom.oPinchPosture && geoLetter === 'O' && best.label === 'C'))
+        (geom.cArcPosture && !geom.oPinchPosture && geoLetter === 'C' && ['Y', 'O', 'E', 'C', 'S'].includes(best.label)) ||
+        (geom.oPinchPosture && !geom.cArcPosture && geoLetter === 'O' && ['C', 'E', 'O', 'S'].includes(best.label)) ||
+        (geom.sFistOverThumbPosture && !geom.eClawPosture && geoLetter === 'S' && ['E', 'S', 'M', 'N'].includes(best.label))
       );
+      const allowSOverride = geoLetter === 'S' && geom.sFistOverThumbPosture && !geom.eClawPosture && ['E', 'S', 'M', 'N'].includes(best.label);
       if (
-        priorityGeometry.has(geometricId) && geoCoherent &&
+        (priorityGeometry.has(geometricId) || allowSOverride) && geoCoherent &&
+        !(lockStrongO && geoLetter === 'C') &&
+        !(lockStrongP && geoLetter === 'Q') &&
         (!bestCoherent || (best.label !== geoLetter && best.score < 0.58) || geometryException)
       ) {
         return {
@@ -1843,7 +1987,8 @@
     const qInTop3 = topCandidates.slice(0, 3).some((c) => c && c.label === 'Q');
     const sumQGPDX = qCluster.reduce((acc, lbl) => acc + (probMap[lbl] || 0), 0);
     const qMissingInModel = Boolean(knownLabels && !knownLabels.has('Q'));
-    if (!geom.pointingDownTwoFingers && geom.pointingDownIndexThumb && (qInTop3 || sumQGPDX >= 0.45 || qMissingInModel)) {
+    const strongCoherentP = best.label === 'P' && best.score >= 0.72 && isStaticCandidateCoherent('P', geom, pts);
+    if (!strongCoherentP && !geom.pointingDownTwoFingers && geom.pointingDownIndexThumb && (qInTop3 || sumQGPDX >= 0.45 || qMissingInModel)) {
       return {
         label: 'Q',
         score: Math.min(0.99, qMissingInModel ? 0.84 : Math.max(best.score, (probMap.Q || 0) + 0.24, sumQGPDX * 0.88, 0.74)),

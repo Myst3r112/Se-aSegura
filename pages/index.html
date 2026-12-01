@@ -9,12 +9,12 @@
   <link rel="icon" href="../favicon.ico" type="image/x-icon">
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../css/styles.css?v=44">
-  <script src="../js/qr-iso.js?v=44" defer></script>
-  <script src="../js/main.js?v=44" defer></script>
-  <script src="../js/gemini-lsp.js?v=44" defer></script>
-  <script src="../js/vision-math.js?v=44" defer></script>
-  <script src="../js/vision-ai.js?v=44" defer></script>
+  <link rel="stylesheet" href="../css/styles.css?v=45">
+  <script src="../js/qr-iso.js?v=45" defer></script>
+  <script src="../js/main.js?v=45" defer></script>
+  <script src="../js/gemini-lsp.js?v=45" defer></script>
+  <script src="../js/vision-math.js?v=45" defer></script>
+  <script src="../js/vision-ai.js?v=45" defer></script>
 </head>
 <body id="inicio">
   <a class="skip-link" href="#contenido-principal">Saltar al contenido principal</a>
@@ -499,7 +499,7 @@
                 </div>
               </div>
 
-              <p class="emergency-prompt">O toca un símbolo rápido (≥80×80 px):</p>
+              <p class="emergency-prompt">O toca un símbolo rápido:</p>
               <div class="crisis-grid" role="group" aria-label="Símbolos rápidos de crisis">
                 <button type="button" class="crisis-card" data-crisis="Salud" aria-pressed="false">
                   <svg width="80" height="80" viewBox="0 0 80 80" fill="none" aria-hidden="true">
@@ -581,10 +581,6 @@
 
                   <div class="vision-notice" id="vision-notice" role="status" hidden></div>
 
-                  <div class="vision-notice vision-ai-off-panel" id="vision-ai-off-panel" hidden>
-                    <span class="vision-notice-text">Traducción IA en pausa: la cámara sigue disponible solo como video. Escribe en Mensajería Asistida o activa la píldora “IA Cámara” para traducir señas.</span>
-                  </div>
-
                   <div class="vision-stage" id="vision-stage">
                     <video id="vision-video" class="vision-video" autoplay playsinline muted disablepictureinpicture aria-label="Vista previa de tu cámara"></video>
                     <canvas id="vision-canvas" class="vision-canvas" width="1280" height="720" aria-hidden="true"></canvas>
@@ -608,6 +604,8 @@
                       <span>Activar Cámara</span>
                     </button>
                   </div>
+
+                  <p class="vision-paused-inline-note" id="vision-paused-inline-note" role="status" hidden>Traducción IA en pausa · La cámara funciona solo como video. Escribe en Mensajería Asistida a la derecha.</p>
 
                   <div class="vision-output" id="vision-output">
                     <div class="vision-live" id="vision-live" aria-live="polite" aria-atomic="true">
@@ -733,11 +731,12 @@
                   </button>
                   <button
                     type="button"
-                    class="btn-call-control btn-call-hangup"
+                    class="btn-call-control btn-call-hangup btn-call-hangup-pill"
                     id="btn-call-hangup"
                     aria-label="Finalizar atención y generar comprobante"
                     title="Finalizar atención" disabled>
-                    <img src="../assets/icons/hangup.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
+                    <img src="../assets/icons/hangup.svg" alt="" width="20" height="20" class="icon-svg icon-on-primary">
+                    <span>Finalizar atención</span>
                   </button>
                   <p class="call-controls-note" id="sim-controls-note" role="status" aria-live="polite">Sin llamada en curso · Pulsa “Iniciar Atención” para conectar</p>
                 </div>
@@ -813,24 +812,33 @@
                     </button>
                   </div>
                 </form>
+
+                <div class="chat-finish-row" id="chat-finish-row" hidden>
+                  <button type="button" class="btn btn-primary btn-finish-channel" id="btn-finish-session" disabled>
+                    Finalizar y constancia
+                  </button>
+                </div>
               </aside>
             </div>
 
-            <!-- Barra de privacidad al pie del simulador -->
+            <!-- Barra discreta de privacidad y herramientas de evaluación -->
             <div class="sim-privacy-footer" data-support-avoid>
               <p>Sin grabación de video · Purga local al finalizar · Ley N.° 29733</p>
-              <div class="sim-footer-actions">
-                <button
-                  type="button"
-                  class="btn-contingency"
-                  id="btn-simulate-outage"
-                  title="Simular caída temporal de conectividad y reconexión automática" disabled>
-                  Simular microcorte
-                </button>
-                <button type="button" class="btn-soft" id="btn-finish-session" disabled>
-                  Finalizar atención y obtener constancia
-                </button>
-              </div>
+              <details class="demo-tools-menu">
+                <summary>Herramientas de evaluación (Demo)</summary>
+                <div class="demo-tools-actions">
+                  <button
+                    type="button"
+                    class="btn-contingency"
+                    id="btn-simulate-outage"
+                    title="Simular caída temporal de conectividad y reconexión automática" disabled>
+                    Simular microcorte
+                  </button>
+                  <button type="button" class="btn-contingency" id="btn-console-sim-alert">
+                    Simular alerta crítica
+                  </button>
+                </div>
+              </details>
             </div>
           </div>
 
@@ -839,16 +847,13 @@
             <div class="sim-top-bar">
               <div>
                 <h3 class="display-title-sm">SeñaSegura · Consola del Intérprete</h3>
-                <p class="sim-session-meta">Sesión de demostración · Solo datos ficticios · Sin grabación de video</p>
+                <p class="sim-session-meta">Sesión de demostración · Sin grabación de video</p>
               </div>
               <div class="sim-network-group">
                 <div class="status-pill">
                   <img src="../assets/icons/check.svg" alt="" width="20" height="20" class="icon-svg icon-check">
                   <span id="console-network-label">Red Operativa</span>
                 </div>
-                <button type="button" class="btn-contingency" id="btn-console-sim-alert">
-                  Simular alerta crítica
-                </button>
               </div>
             </div>
             <p class="console-mobile-hint">Vista móvil adaptada (apilada). Para atención simultánea con glosario y notas, se recomienda escritorio o tablet horizontal.</p>

@@ -14,8 +14,6 @@
   if (!M) return;
 
   const {
-    HAND_EMA_ALPHA,
-    POSE_EMA_ALPHA,
     HAND_FEATURES_16,
     HAND_FEATURES_90,
     TRAJ_SEQ_LEN,
@@ -669,7 +667,8 @@
     const btnMirror = $('btn-vision-mirror');
     const btnExpand = $('btn-vision-expand');
     const btnAiToggle = $('btn-vision-ai-toggle');
-    const aiOffPanel = $('vision-ai-off-panel');
+    const pausedInlineNote = $('vision-paused-inline-note');
+    const visionOutputEl = $('vision-output');
     const chatInput = $('sim-chat-input');
     const simMainGrid = $('sim-main-grid');
     const hudEl = $('vision-hud');
@@ -804,7 +803,7 @@
       aiReadyEl.setAttribute('data-ready', state);
       if (state === 'ready') aiReadyEl.textContent = 'IA lista';
       else if (state === 'fallback') aiReadyEl.textContent = 'IA básica';
-      else if (state === 'paused') aiReadyEl.textContent = 'IA pausada';
+      else if (state === 'paused') aiReadyEl.textContent = 'Solo video (IA pausada)';
       else aiReadyEl.textContent = 'Preparando IA…';
     }
 
@@ -851,7 +850,11 @@
         btnAiToggle.setAttribute('aria-checked', String(cameraAiEnabled));
       }
       if (cameraAiEnabled) {
-        if (aiOffPanel) aiOffPanel.hidden = true;
+        if (pausedInlineNote) pausedInlineNote.hidden = true;
+        if (visionOutputEl) visionOutputEl.hidden = false;
+        if (placeholderText) {
+          placeholderText.textContent = 'Pulsa “Activar Cámara” y muestra una o ambas manos. El video se procesa en tu dispositivo: no se graba ni se envía.';
+        }
         if (btnOverlay) btnOverlay.disabled = false;
         if (aiReadyEl) aiReadyEl.hidden = false;
         setAiReadyState(tfModels || loadedTfModels ? 'ready' : 'loading');
@@ -885,7 +888,11 @@
       updateHandsCount(0);
       syncHudVisibility();
       if (btnOverlay) btnOverlay.disabled = true;
-      if (aiOffPanel) aiOffPanel.hidden = false;
+      if (placeholderText) {
+        placeholderText.textContent = 'Modo solo video activo (traducción IA en pausa). Puedes escribir en Mensajería Asistida o activar “IA Cámara” para señar.';
+      }
+      if (visionOutputEl) visionOutputEl.hidden = sentenceTokens.length === 0;
+      if (pausedInlineNote) pausedInlineNote.hidden = false;
       setAiReadyState('paused');
       if (mode === 'live') statusText.textContent = 'Video en vivo (IA pausada)';
       else if (mode === 'idle') statusText.textContent = 'Cámara inactiva';

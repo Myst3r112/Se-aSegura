@@ -710,6 +710,8 @@
     const btnFullscreen = $('btn-call-fullscreen');
     const btnHangup = $('btn-call-hangup');
     const btnFinishSession = $('btn-finish-session');
+    const chatFinishRow = $('chat-finish-row');
+    const btnAppHelp = $('btn-app-help');
 
     const btnOutage = $('btn-simulate-outage');
     const contingencyBanner = $('contingency-banner');
@@ -1079,6 +1081,9 @@
         btnFinishSession.disabled = !canFinish;
         btnFinishSession.setAttribute('aria-disabled', String(!canFinish));
       }
+      if (chatFinishRow) {
+        chatFinishRow.hidden = state.channel !== 'camara';
+      }
     }
 
     function getEffectiveSector() {
@@ -1149,7 +1154,10 @@
           : state.sessionActive
             ? 'Atención en curso'
             : 'Sesión lista para iniciar';
-      if (sessionMeta) sessionMeta.textContent = `Sin login · ${statusLabel} · ${getEffectiveSector()} (${channelLabel})`;
+      if (sessionMeta) sessionMeta.textContent = `Sin login · ${statusLabel} · ${getEffectiveSector()} (${channelLabel}) · Sin grabación (Ley N.° 29733)`;
+      if (viewVentanilla) {
+        viewVentanilla.setAttribute('data-session-active', String(Boolean(state.sessionActive || state.emergencyActive || state.connecting)));
+      }
       syncMicControlsUI();
       renderSensitiveData();
     }
@@ -1191,7 +1199,16 @@
       updateSessionMeta();
     }
 
+    const EMERGENCY_TEMPLATES = [
+      { label: 'Necesito ayuda urgente', text: 'Necesito ayuda urgente en este momento.' },
+      { label: 'Confirmar mi DNI', getText: (fields) => `Confirmo mi DNI: ${(fields[0] && fields[0].value) || '00000000'}.` },
+      { label: 'Repetir en LSP', text: 'Por favor, repite la indicación en Lengua de Señas Peruana.' }
+    ];
+
     function getVisibleSensitiveFields() {
+      if (state.emergencyActive) {
+        return [state.sensitiveFields[0]].filter(Boolean);
+      }
       if (state.sector === 'Banco' && state.procedure !== 'Consulta de saldo y retiro') {
         return [state.sensitiveFields[0]].filter(Boolean);
       }
@@ -1200,15 +1217,23 @@
 
     function syncQuickTemplates() {
       if (!quickTemplatesBox) return;
-      const config = SIM_SECTORS[state.sector];
-      if (!config) return;
-      const firstTemplate = config.templates[0];
-      const firstButton = quickTemplatesBox.querySelector('[data-template-index="0"]');
-      if (firstButton && firstTemplate) {
-        firstButton.textContent = state.sector === 'Banco'
-          ? (getVisibleSensitiveFields().length > 1 ? 'Confirmar DNI y monto' : 'Confirmar mi DNI')
-          : firstTemplate.label;
-      }
+      const templates = state.emergencyActive
+        ? EMERGENCY_TEMPLATES
+        : (SIM_SECTORS[state.sector] ? SIM_SECTORS[state.sector].templates : []);
+      quickTemplatesBox.textContent = '';
+      templates.forEach((tpl, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'template-chip';
+        btn.dataset.templateIndex = String(idx);
+        if (state.emergencyActive) btn.dataset.emergencyTemplate = '1';
+        if (!state.emergencyActive && idx === 0 && state.sector === 'Banco') {
+          btn.textContent = getVisibleSensitiveFields().length > 1 ? 'Confirmar DNI y monto' : 'Confirmar mi DNI';
+        } else {
+          btn.textContent = tpl.label;
+        }
+        quickTemplatesBox.appendChild(btn);
+      });
     }
 
     function renderSensitiveData() {
@@ -1826,9 +1851,10 @@
         quickTemplatesBox.addEventListener('click', (e) => {
           const chip = e.target.closest('.template-chip');
           if (!chip) return;
-          const config = SIM_SECTORS[state.sector];
           const idx = Number(chip.dataset.templateIndex);
-          const tpl = config && Number.isInteger(idx) ? config.templates[idx] : null;
+          const tpl = chip.dataset.emergencyTemplate === '1'
+            ? (Number.isInteger(idx) ? EMERGENCY_TEMPLATES[idx] : null)
+            : (SIM_SECTORS[state.sector] && Number.isInteger(idx) ? SIM_SECTORS[state.sector].templates[idx] : null);
           if (!tpl) return;
           const text = typeof tpl.getText === 'function' ? tpl.getText(getVisibleSensitiveFields()) : tpl.text;
           if (!text) return;
@@ -2016,13 +2042,22 @@
       }
 
       document.addEventListener('keydown', (e) => {
-        if (state.simView !== 'consola') return;
         const target = e.target;
         const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
         if (tag === 'input' || tag === 'textarea' || tag === 'select' || (target && target.isContentEditable)) {
           return;
         }
         if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+
+        if (e.key && e.key.toLowerCase() === 'm') {
+          if (isLspCallActive() && btnMic && !btnMic.disabled) {
+            e.preventDefault();
+            btnMic.click();
+          }
+          return;
+        }
+
+        if (state.simView !== 'consola') return;
 
         if (e.key === '1') {
           e.preventDefault();
@@ -2430,16 +2465,62 @@
         openDialog('modal-closure', triggerEl);
       }
 
+      function getFinishDefaultLabel(btn) {
+        if (btn === btnHangup) return 'Finalizar atención';
+        return btn && btn.dataset.defaultLabel ? btn.dataset.defaultLabel : 'Finalizar y constancia';
+      }
+
+      function resetFinishConfirm(btn) {
+        if (!btn) return;
+        delete btn.dataset.confirmPending;
+        const labelEl = btn.querySelector('span') || btn;
+        labelEl.textContent = getFinishDefaultLabel(btn);
+        btn.setAttribute('aria-label', btn === btnHangup ? 'Finalizar atención y generar comprobante' : getFinishDefaultLabel(btn));
+        if (timers.finishConfirmTimer) {
+          clearTimeout(timers.finishConfirmTimer);
+          timers.finishConfirmTimer = null;
+        }
+      }
+
+      function handleFinishTrigger(btn) {
+        if (!btn) return;
+        const hasActivity = state.chatMessages.length > 1 || state.emergencyActive;
+        if (!hasActivity || btn.dataset.confirmPending === 'true') {
+          resetFinishConfirm(btnHangup);
+          resetFinishConfirm(btnFinishSession);
+          finishAttentionAndPurge(btn);
+          return;
+        }
+        if (!btn.dataset.defaultLabel && btn !== btnHangup) {
+          btn.dataset.defaultLabel = btn.textContent.trim();
+        }
+        btn.dataset.confirmPending = 'true';
+        const labelEl = btn.querySelector('span') || btn;
+        labelEl.textContent = '¿Confirmar cierre y purga?';
+        btn.setAttribute('aria-label', '¿Confirmar cierre y purga? Pulsa nuevamente para finalizar.');
+        if (controlsNote && btn === btnHangup) {
+          controlsNote.textContent = '¿Confirmar cierre y purga? Pulsa nuevamente para finalizar.';
+        }
+        if (timers.finishConfirmTimer) clearTimeout(timers.finishConfirmTimer);
+        timers.finishConfirmTimer = setTimeout(() => {
+          resetFinishConfirm(btn);
+          syncMicControlsUI();
+        }, 4500);
+      }
+
       if (btnHangup) btnHangup.addEventListener('click', () => {
-        const lspCallActive = isLspCallActive();
-        if (!lspCallActive) return;
-        finishAttentionAndPurge(btnHangup);
+        if (!isLspCallActive()) return;
+        handleFinishTrigger(btnHangup);
       });
       if (btnFinishSession) btnFinishSession.addEventListener('click', () => {
-        const canFinish = canFinishAttention();
-        if (!canFinish) return;
-        finishAttentionAndPurge(btnFinishSession);
+        if (!canFinishAttention()) return;
+        handleFinishTrigger(btnFinishSession);
       });
+      if (btnAppHelp) {
+        btnAppHelp.addEventListener('click', () => {
+          openDialog('modal-quick-help', btnAppHelp);
+        });
+      }
 
       function ensureJsPdf() {
         if (window.jspdf && typeof window.jspdf.jsPDF === 'function') return Promise.resolve(true);

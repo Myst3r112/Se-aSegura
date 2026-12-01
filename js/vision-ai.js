@@ -94,6 +94,20 @@
   const LEGACY_HANDS_BASE_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
   const LEGACY_HANDS_SCRIPT_URL = `${LEGACY_HANDS_BASE_URL}hands.js`;
 
+  const VISION_CONFIG = Object.freeze({
+    minHandDetectionConfidence: 0.44,
+    minHandPresenceConfidence: 0.32,
+    minTrackingConfidence: 0.30,
+    handDropoutGraceMs: 220,
+    handDropoutGraceFrames: 8,
+    staticEmaAlpha: 0.52,
+    unstableResetFrames: 3,
+    kinematicEnieThreshold: 0.64,
+    kinematicEnieInstantThreshold: 0.80,
+    kinematicStaticCeiling: 0.35,
+    kinematicEnieMinSpanRatio: 0.12
+  });
+
   const CONFIRM_MS = 320;
   const CONFIRM_FAST_MS = 210;
   const CONFIRM_INDEX_MS = 520;
@@ -103,7 +117,7 @@
   const SPELL_COOLDOWN_MS = 450;
   const SAME_LETTER_COOLDOWN_MS = 2200;
   const GRACE_MS = 180;
-  const HAND_DROPOUT_GRACE_FRAMES = 8;
+  const HAND_DROPOUT_GRACE_FRAMES = VISION_CONFIG.handDropoutGraceFrames;
   const POSE_DROPOUT_GRACE_FRAMES = 8;
   const STATIC_HISTORY_MAX_MS = 900;
   const DYNAMIC_EMIT_LOCK_MS = 1450;
@@ -721,6 +735,9 @@
     const sentenceEl = $('vision-sentence');
     const lastDetectEl = $('vision-last-detect');
     const sentNote = $('vision-sent-note');
+    const rawGlossEl = $('vision-raw-gloss');
+    const textActionsEl = visionOutputEl ? visionOutputEl.querySelector('.vision-text-actions') : null;
+    const progressWrapEl = visionOutputEl ? visionOutputEl.querySelector('.vision-stability') : null;
     const progressBar = $('vision-progress');
     const progressFill = $('vision-progress-fill');
     const progressLabel = $('vision-progress-label');
@@ -771,9 +788,12 @@
     let activeSentenceExpression = 'neutro';
     let lastConfirmed = null;
     let lastProgressPct = -1;
+    let currentProgressPct = 0;
     let handsDownSince = null;
     let lastLetterConfirmedAt = 0;
-    let missingHandFrames = 0;
+    let lastHandSeenAt = 0;
+    let unstableSteadyFrames = 0;
+    let handDropoutFrames = 0;
     let missingPoseFrames = 0;
     let speechTimer = null;
     let autoPolishTimer = 0;
@@ -801,6 +821,7 @@
       Left: createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 }),
       Right: createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 })
     };
+    let primaryWorldFilter = createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 });
     let poseOneEuroFilter = createOneEuroFilter({ minCutoff: 1.0, beta: 0.06 });
     const trajHistory = [];
     const recentStaticHistory = [];
@@ -827,6 +848,10 @@
 
     function resetWorldFilter(side) {
       worldOneEuroFilters[side] = createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 });
+    }
+
+    function resetPrimaryWorldFilter() {
+      primaryWorldFilter = createOneEuroFilter({ minCutoff: 1.5, beta: 0.14 });
     }
 
     function resetPoseFilter() {
@@ -885,8 +910,6 @@
         btnAiToggle.setAttribute('aria-checked', String(cameraAiEnabled));
       }
       if (cameraAiEnabled) {
-        if (pausedInlineNote) pausedInlineNote.hidden = true;
-        if (visionOutputEl) visionOutputEl.hidden = false;
         if (placeholderText) {
           placeholderText.textContent = 'Pulsa “Activar Cámara” y muestra una o ambas manos. El video se procesa en tu dispositivo: no se graba ni se envía.';
         }
@@ -894,6 +917,7 @@
         if (aiReadyEl) aiReadyEl.hidden = false;
         setAiReadyState(tfModels || loadedTfModels ? 'ready' : 'loading');
         if (progressLabel) progressLabel.textContent = DEFAULT_PROGRESS_LABEL;
+        syncVisionOutputUI();
         if (mode === 'live') {
           statusText.textContent = STATUS_TEXT.live;
           const resume = Promise.allSettled([
@@ -906,6 +930,7 @@
               running = true;
               lastVideoTime = -1;
               syncHudVisibility();
+              syncVisionOutputUI();
               scheduleNextFrame();
             }
           });
@@ -926,12 +951,11 @@
       if (placeholderText) {
         placeholderText.textContent = 'Modo solo video activo (traducción IA en pausa). Puedes escribir en Mensajería Asistida o activar “IA Cámara” para señar.';
       }
-      if (visionOutputEl) visionOutputEl.hidden = sentenceTokens.length === 0;
-      if (pausedInlineNote) pausedInlineNote.hidden = false;
       setAiReadyState('paused');
       if (mode === 'live') statusText.textContent = 'Video en vivo (IA pausada)';
       else if (mode === 'idle') statusText.textContent = 'Cámara inactiva';
       if (progressLabel) progressLabel.textContent = 'Traducción IA pausada (solo video)';
+      syncVisionOutputUI();
       if (focusChat && chatInput) chatInput.focus();
     }
 
@@ -1031,6 +1055,7 @@
         if (handsCountEl) handsCountEl.hidden = true;
       }
       syncHudVisibility();
+      syncVisionOutputUI();
     }
 
     function showNotice(message, { showFallbackAction = false } = {}) {
@@ -1067,13 +1092,80 @@
       showNotice(message || 'No se pudo acceder a la cámara.', { showFallbackAction: true });
     }
 
+    function syncVisionOutputUI() {
+      const hasTokens = sentenceTokens.length > 0;
+      const isLive = mode === 'live';
+      const rawText = hasTokens ? composeSentence(sentenceTokens, activeSentenceExpression) : '';
+
+      if (progressWrapEl) {
+        progressWrapEl.hidden = currentProgressPct <= 0;
+      }
+
+      if (!isLive && !hasTokens) {
+        if (visionOutputEl) {
+          visionOutputEl.hidden = true;
+          delete visionOutputEl.dataset.state;
+        }
+        if (pausedInlineNote) {
+          pausedInlineNote.hidden = cameraAiEnabled;
+        }
+        if (rawGlossEl) {
+          rawGlossEl.hidden = true;
+          rawGlossEl.textContent = '';
+        }
+        return;
+      }
+
+      if (isLive && !cameraAiEnabled && !hasTokens) {
+        if (visionOutputEl) {
+          visionOutputEl.hidden = true;
+          delete visionOutputEl.dataset.state;
+        }
+        if (pausedInlineNote) pausedInlineNote.hidden = false;
+        if (rawGlossEl) {
+          rawGlossEl.hidden = true;
+          rawGlossEl.textContent = '';
+        }
+        return;
+      }
+
+      if (isLive && cameraAiEnabled && !hasTokens) {
+        if (pausedInlineNote) pausedInlineNote.hidden = true;
+        if (visionOutputEl) {
+          visionOutputEl.hidden = false;
+          visionOutputEl.dataset.state = 'listening';
+        }
+        if (textActionsEl) textActionsEl.hidden = true;
+        if (rawGlossEl) {
+          rawGlossEl.hidden = true;
+          rawGlossEl.textContent = '';
+        }
+        return;
+      }
+
+      if (pausedInlineNote) pausedInlineNote.hidden = true;
+      if (visionOutputEl) {
+        visionOutputEl.hidden = false;
+        visionOutputEl.dataset.state = 'building';
+      }
+      if (textActionsEl) textActionsEl.hidden = false;
+      if (rawGlossEl) {
+        const showGloss = Boolean(polishedSentenceText && polishedSentenceText !== rawText);
+        rawGlossEl.hidden = !showGloss;
+        rawGlossEl.textContent = showGloss ? `Señas captadas: ${rawText}` : '';
+      }
+    }
+
     function setProgress(fraction) {
       const pct = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
-      if (pct === lastProgressPct) return;
-      lastProgressPct = pct;
-      progressFill.style.transform = `scaleX(${pct / 100})`;
-      progressValue.textContent = `${pct}%`;
-      progressBar.setAttribute('aria-valuenow', String(pct));
+      currentProgressPct = pct;
+      if (pct !== lastProgressPct) {
+        lastProgressPct = pct;
+        if (progressFill) progressFill.style.transform = `scaleX(${pct / 100})`;
+        if (progressValue) progressValue.textContent = `${pct}%`;
+        if (progressBar) progressBar.setAttribute('aria-valuenow', String(pct));
+      }
+      syncVisionOutputUI();
     }
 
     function getTokensSignature(tokens) {
@@ -1099,11 +1191,22 @@
       polishRequestId += 1;
     }
 
+    function shouldPolishTokens(tokens) {
+      if (!Array.isArray(tokens) || !tokens.length) return false;
+      const wordCount = tokens.filter((t) => t && t.kind === 'word').length;
+      const hasLetters = tokens.some((t) => t && t.kind === 'letter');
+      return wordCount >= 2 || (wordCount >= 1 && hasLetters);
+    }
+
     function runAutoPolish(reason) {
       autoPolishTimer = 0;
       const geminiApi = window.SenaSeguraGemini;
       if (!geminiApi || typeof geminiApi.isConfigured !== 'function' || !geminiApi.isConfigured()) return;
-      if (sentenceTokens.length < 2) return;
+      if (!shouldPolishTokens(sentenceTokens)) {
+        polishedSentenceText = '';
+        polishedTokensSignature = '';
+        return;
+      }
       if (reason === 'spell' && countTrailingSpelledLetters(sentenceTokens) < 3) return;
       const snapshotTokens = sentenceTokens.slice();
       const targetSignature = getTokensSignature(snapshotTokens);
@@ -1134,7 +1237,11 @@
       cancelAutoPolish();
       const geminiApi = window.SenaSeguraGemini;
       if (!geminiApi || typeof geminiApi.isConfigured !== 'function' || !geminiApi.isConfigured()) return;
-      if (sentenceTokens.length < 2) return;
+      if (!shouldPolishTokens(sentenceTokens)) {
+        polishedSentenceText = '';
+        polishedTokensSignature = '';
+        return;
+      }
       if (reason === 'spell' && countTrailingSpelledLetters(sentenceTokens) < 3) return;
       autoPolishTimer = setTimeout(() => {
         runAutoPolish(reason);
@@ -1153,6 +1260,7 @@
       if (btnSpace) btnSpace.disabled = !hasTokens || hasTrailingSpace;
       btnUndo.disabled = !canReset;
       if (btnClear) btnClear.disabled = !canReset;
+      syncVisionOutputUI();
     }
 
     function resetOutput() {
@@ -1183,7 +1291,9 @@
       isTrajectoryInferring = false;
       lastDynamicEmitAt = 0;
       resetTrajectory();
-      missingHandFrames = 0;
+      lastHandSeenAt = 0;
+      unstableSteadyFrames = 0;
+      handDropoutFrames = 0;
       missingPoseFrames = 0;
       lastLetterConfirmedAt = 0;
       recentStaticHistory.length = 0;
@@ -1197,6 +1307,7 @@
       resetHandFilter('Right');
       resetWorldFilter('Left');
       resetWorldFilter('Right');
+      resetPrimaryWorldFilter();
       resetPoseFilter();
       trailPoints.length = 0;
       wristMacroBuffer.length = 0;
@@ -1445,9 +1556,9 @@
           baseOptions: { modelAssetPath: HAND_MODEL_URL },
           runningMode: 'VIDEO',
           numHands: 2,
-          minHandDetectionConfidence: 0.50,
-          minHandPresenceConfidence: 0.50,
-          minTrackingConfidence: 0.50
+          minHandDetectionConfidence: VISION_CONFIG.minHandDetectionConfidence,
+          minHandPresenceConfidence: VISION_CONFIG.minHandPresenceConfidence,
+          minTrackingConfidence: VISION_CONFIG.minTrackingConfidence
         }),
         createPoseLandmarker()
       ]);
@@ -1487,8 +1598,8 @@
       instance.setOptions({
         maxNumHands: 2,
         modelComplexity: lowPowerDevice ? 0 : 1,
-        minDetectionConfidence: 0.50,
-        minTrackingConfidence: 0.50
+        minDetectionConfidence: VISION_CONFIG.minHandDetectionConfidence,
+        minTrackingConfidence: VISION_CONFIG.minTrackingConfidence
       });
       instance.onResults((legacyRes) => {
         if (!running || !legacyRes) return;
@@ -2620,27 +2731,28 @@
 
       if (isKinematicV2) {
         const enieV2ContextOk = Boolean(
-          postures &&
-          (postures.handPointingDown ||
-            postures.enieFoldedPosture ||
-            postures.lspNDownPosture ||
-            hasStaticCandidate(new Set(['N', 'M', 'P']), 0.20) ||
-            ((lastStaticConfirmed.label === 'N' || lastStaticConfirmed.label === 'M') &&
-              evalNow - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS))
+          (postures &&
+            (postures.handPointingDown ||
+              postures.enieFoldedPosture ||
+              postures.lspNDownPosture)) ||
+          hasStaticCandidate(new Set(['N', 'M', 'P']), 0.25) ||
+          ((lastStaticConfirmed.label === 'N' || lastStaticConfirmed.label === 'M') &&
+            lastStaticConfirmed.at > 0 &&
+            evalNow - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS)
         );
         if (
-          pEnie >= 0.72 &&
-          pStatic < 0.30 &&
+          pEnie >= VISION_CONFIG.kinematicEnieThreshold &&
+          pStatic < VISION_CONFIG.kinematicStaticCeiling &&
           !activeIncompatible &&
           !isWristSteady(spellTrackBuffer, 4) &&
-          motion.spanX >= 0.16 * lastPalmNow &&
+          motion.spanX >= VISION_CONFIG.kinematicEnieMinSpanRatio * lastPalmNow &&
           enieV2ContextOk
         ) {
           matchedDyn = {
             label: 'Ñ',
             score: Math.min(0.99, pEnie),
             rawProb: Math.max(bestProb, pEnie),
-            streakReq: pEnie >= 0.86 ? 1 : 2
+            streakReq: pEnie >= VISION_CONFIG.kinematicEnieInstantThreshold ? 1 : 2
           };
         }
       } else if (eniePostureOk && pStatic < 0.75 && (enieGruStrong || enieHybridConsensus)) {
@@ -2910,8 +3022,10 @@
             if (!staticProbEma || staticProbEma.length !== calibrated.length) {
               staticProbEma = new Float32Array(calibrated);
             } else {
+              const emaAlpha = VISION_CONFIG.staticEmaAlpha;
+              const emaPrev = 1 - emaAlpha;
               for (let i = 0; i < calibrated.length; i += 1) {
-                staticProbEma[i] = 0.48 * staticProbEma[i] + 0.52 * calibrated[i];
+                staticProbEma[i] = emaPrev * staticProbEma[i] + emaAlpha * calibrated[i];
               }
             }
             effectiveProbs = staticProbEma;
@@ -3016,6 +3130,7 @@
             }
           });
           if (staticSteady && resolvedLabel) {
+            unstableSteadyFrames = 0;
             alphaVoteBuffer.push({ label: resolvedLabel, score: resolvedScore, alts: spellAlts });
             if (alphaVoteBuffer.length > (isHand96d ? 3 : 4)) alphaVoteBuffer.shift();
             const matchingVotes = alphaVoteBuffer.filter((vote) => vote.label === resolvedLabel);
@@ -3024,12 +3139,16 @@
               feedSpellLetter(resolvedLabel, averageScore, evalNow, matchingVotes[matchingVotes.length - 1].alts);
             }
           } else if (staticSteady) {
+            unstableSteadyFrames = 0;
             alphaVoteBuffer.length = 0;
-      staticProbEma = null;
+            staticProbEma = null;
             feedSpellLetter(null, 0, evalNow);
           } else {
+            unstableSteadyFrames += 1;
             alphaVoteBuffer.length = 0;
-      staticProbEma = null;
+            if (unstableSteadyFrames >= VISION_CONFIG.unstableResetFrames) {
+              staticProbEma = null;
+            }
             if (spellCandidate.label) {
               resetSpellCandidate();
               setProgress(0);
@@ -3050,27 +3169,24 @@
 
     /* ---------- Procesamiento de resultados MediaPipe (helpers desacoplados) ---------- */
     function handleNoHandsFrame(poseForFrame, aspect, now) {
-      alphaVoteBuffer.length = 0;
-      staticProbEma = null;
-      resetHandFilter('Left');
-      resetHandFilter('Right');
-      resetWorldFilter('Left');
-      resetWorldFilter('Right');
-      missingHandFrames += 1;
-      const bioNoHands = analyzeBiomechanics(poseForFrame, [], true, aspect);
-      drawUpperBodySkeleton(poseForFrame, bioNoHands.framing);
-      updateHud(
-        {
-          framingText: bioNoHands.framingLabel,
-          framingTone: bioNoHands.framingTone,
-          activityText: 'En reposo',
-          activityTone: 'idle',
-          top2Text: missingHandFrames > HAND_DROPOUT_GRACE_FRAMES ? 'Enfoque: esperando seña…' : undefined
-        },
-        now
-      );
+      const withinGrace =
+        lastHandSeenAt > 0 &&
+        (now - lastHandSeenAt) <= VISION_CONFIG.handDropoutGraceMs &&
+        handDropoutFrames < VISION_CONFIG.handDropoutGraceFrames;
 
-      if (missingHandFrames <= HAND_DROPOUT_GRACE_FRAMES) {
+      if (withinGrace) {
+        handDropoutFrames += 1;
+        const bioNoHands = analyzeBiomechanics(poseForFrame, [], true, aspect);
+        drawUpperBodySkeleton(poseForFrame, bioNoHands.framing);
+        updateHud(
+          {
+            framingText: bioNoHands.framingLabel,
+            framingTone: bioNoHands.framingTone,
+            activityText: 'En reposo',
+            activityTone: 'idle'
+          },
+          now
+        );
         drawMotionTrail();
         ctx.save();
         ctx.globalAlpha = 0.72;
@@ -3088,6 +3204,28 @@
         return;
       }
 
+      handDropoutFrames += 1;
+      alphaVoteBuffer.length = 0;
+      staticProbEma = null;
+      unstableSteadyFrames = 0;
+      resetHandFilter('Left');
+      resetHandFilter('Right');
+      resetWorldFilter('Left');
+      resetWorldFilter('Right');
+      resetPrimaryWorldFilter();
+      const bioNoHands = analyzeBiomechanics(poseForFrame, [], true, aspect);
+      drawUpperBodySkeleton(poseForFrame, bioNoHands.framing);
+      updateHud(
+        {
+          framingText: bioNoHands.framingLabel,
+          framingTone: bioNoHands.framingTone,
+          activityText: 'En reposo',
+          activityTone: 'idle',
+          top2Text: 'Enfoque: esperando seña…'
+        },
+        now
+      );
+
       smoothedHandSlots.Left = null;
       smoothedHandSlots.Right = null;
       if (lastStaticConfirmed.label) delete lastAddedAt[`spell:${lastStaticConfirmed.label}`];
@@ -3095,8 +3233,6 @@
       lastStaticConfirmed.at = 0;
       smoothedWorldSlots.Left = null;
       smoothedWorldSlots.Right = null;
-      resetHandFilter('Left');
-      resetHandFilter('Right');
       resetPoseFilter();
       trailPoints.length = 0;
       wristMacroBuffer.length = 0;
@@ -3142,14 +3278,20 @@
         ? normalizeHandedness(allHandedness[0] && allHandedness[0][0])
         : null;
 
-      if (rawLandmarks.length === 1 && Array.isArray(allWorldLandmarks[0]) && allWorldLandmarks[0].length >= 21) {
-        const otherSide = rawMpPrimarySide === 'Right' ? 'Left' : 'Right';
-        smoothedWorldSlots[rawMpPrimarySide] = smoothLandmarksOneEuro(
-          worldOneEuroFilters[rawMpPrimarySide], allWorldLandmarks[0], now
-        );
-        smoothedWorldSlots[otherSide] = null;
-        resetWorldFilter(otherSide);
+      let smoothedPrimaryWorld = null;
+      if (rawLandmarks.length === 1) {
+        if (Array.isArray(allWorldLandmarks[0]) && allWorldLandmarks[0].length >= 21) {
+          smoothedPrimaryWorld = smoothLandmarksOneEuro(primaryWorldFilter, allWorldLandmarks[0], now);
+          const otherSide = rawMpPrimarySide === 'Right' ? 'Left' : 'Right';
+          smoothedWorldSlots[rawMpPrimarySide] = smoothedPrimaryWorld;
+          smoothedWorldSlots[otherSide] = null;
+          resetWorldFilter(otherSide);
+        } else {
+          smoothedWorldSlots.Left = null;
+          smoothedWorldSlots.Right = null;
+        }
       } else {
+        resetPrimaryWorldFilter();
         smoothedWorldSlots.Left = null;
         smoothedWorldSlots.Right = null;
         resetWorldFilter('Left');
@@ -3163,7 +3305,8 @@
           handEntries.push({
             side,
             landmarks: smoothedHandSlots[side],
-            rawMpSide: rawLandmarks.length === 1 && rawMpPrimarySide ? rawMpPrimarySide : defaultRawSide
+            rawMpSide: rawLandmarks.length === 1 && rawMpPrimarySide ? rawMpPrimarySide : defaultRawSide,
+            worldLandmarks: rawLandmarks.length === 1 ? smoothedPrimaryWorld : null
           });
         }
       });
@@ -3174,7 +3317,12 @@
           const side = rawMpSide === 'Left' ? 'Right' : 'Left';
           const landmarks = smoothLandmarksOneEuro(handOneEuroFilters[side], lm, now);
           smoothedHandSlots[side] = landmarks;
-          handEntries.push({ side, landmarks, rawMpSide });
+          handEntries.push({
+            side,
+            landmarks,
+            rawMpSide,
+            worldLandmarks: rawLandmarks.length === 1 ? smoothedPrimaryWorld : null
+          });
         });
       }
       return handEntries;
@@ -3235,6 +3383,7 @@
         const h0 = primaryEntry.landmarks;
         const rawMpSide = primaryEntry.rawMpSide;
         const worldFor90 =
+          primaryEntry.worldLandmarks ||
           smoothedWorldSlots[rawMpSide] ||
           h0.map((p) => ({ x: p.x * aspect, y: p.y, z: (p.z || 0) * aspect }));
         const pts3d = canonicalizeHand3D(worldFor90, rawMpSide);
@@ -3251,14 +3400,19 @@
         });
         wideArmMotion = detectWideArmMotion(wristMacroBuffer);
         const enieBaseContext = Boolean(
-          curPostures.enieFoldedPosture &&
-          (TRAJ_DYNAMIC_LABELS.has(trajectoryState.label) ||
-            (lastStaticConfirmed.at > 0 &&
-              now - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS &&
-              (lastStaticConfirmed.label === 'N' || lastStaticConfirmed.label === 'M')) ||
-            recentStaticHistory.some(
-              (h) => h && now - h.at <= 800 && (h.top1 === 'N' || h.top1 === 'M')
-            ))
+          curPostures.handPointingDown ||
+          curPostures.lspNDownPosture ||
+          curPostures.enieFoldedPosture ||
+          recentStaticHistory.some((entry) => {
+            if (!entry || now - entry.at > STATIC_HISTORY_MAX_MS) return false;
+            if ((entry.top1 === 'N' || entry.top1 === 'M' || entry.top1 === 'P') && entry.top1Prob >= 0.45) return true;
+            return Array.isArray(entry.top3) && entry.top3.some(
+              (c) => c && (c.label === 'N' || c.label === 'M' || c.label === 'P') && c.score >= 0.25
+            );
+          }) ||
+          ((lastStaticConfirmed.label === 'N' || lastStaticConfirmed.label === 'M') &&
+            lastStaticConfirmed.at > 0 &&
+            now - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS)
         );
         const tracingDynamicLetter = Boolean(
           (!quickSteady &&
@@ -3430,7 +3584,8 @@
         return;
       }
 
-      missingHandFrames = 0;
+      lastHandSeenAt = now;
+      handDropoutFrames = 0;
       if (handsDownSince !== null) {
         handsDownSince = null;
         if (sentenceTokens.length > 0) {
@@ -3630,8 +3785,7 @@
       activeSentenceExpression = 'neutro';
       renderSentence();
 
-      const hasPolishableContent =
-        tokensSnapshot.length >= 2 || (tokensSnapshot.length === 1 && tokensSnapshot[0].kind === 'word');
+      const hasPolishableContent = shouldPolishTokens(tokensSnapshot);
       const geminiApi = window.SenaSeguraGemini;
       const canUseGemini =
         !alreadyPolished &&

@@ -4214,6 +4214,26 @@ html[data-contrast="high"] .vision-sentence.is-empty {
   color: var(--color-muted);
 }
 
+.vision-raw-gloss {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--color-muted);
+  line-height: 1.3;
+}
+
+#vision-output[data-state="listening"] {
+  padding: 10px 14px;
+  gap: 6px;
+}
+
+.vision-stability[hidden],
+.vision-progress-wrap[hidden],
+.vision-text-actions[hidden],
+#vision-output[hidden],
+.vision-raw-gloss[hidden] {
+  display: none !important;
+}
+
 .vision-stability {
   display: flex;
   flex-direction: column;

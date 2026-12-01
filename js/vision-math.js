@@ -9,6 +9,9 @@
   const POSE_EMA_ALPHA = 0.45;
   const HAND_FEATURES_16 = 16;
   const HAND_FEATURES_90 = 90;
+  const HAND_FEATURES_96 = 96;
+  const KINEMATIC_SEQ_LEN = 24;
+  const KINEMATIC_NUM_FEATURES = 18;
   const TRAJ_SEQ_LEN = 16;
   const TRAJ_NUM_FEATURES = 12;
   const TRAJ_DYNAMIC_LABELS = new Set(['J', 'Ñ', 'Z']);
@@ -912,26 +915,25 @@
       const handScale = Math.max(palmSize, handBBoxSpan * 0.52);
 
       if (hasValidPose) {
-        if (wx < activeMinX || wx > activeMaxX || wy < activeMinY || wy > activeMaxY) continue;
-        if (armAnchors.length > 0) {
-          let minAnchorDist = Infinity;
-          for (let j = 0; j < armAnchors.length; j += 1) {
-            const a = armAnchors[j];
-            const d = Math.hypot((wx - a.x) * ax, wy - a.y);
-            if (d < minAnchorDist) minAnchorDist = d;
-          }
-          const maxAnchorDist = singleHandDetected
-            ? Math.max(0.36, shoulderSpan * 1.10)
-            : Math.max(0.32, shoulderSpan * 1.05);
-          if (minAnchorDist > maxAnchorDist) continue;
-        }
         if (singleHandDetected) {
-          if (handScale < 0.048) continue;
-        } else if (handScale < Math.max(0.055, shoulderSpan * 0.21)) {
-          continue;
+          const singleHalfWidth = Math.max(shoulderSpan * 1.45, 0.36);
+          if (wx < cx - singleHalfWidth || wx > cx + singleHalfWidth || wy < 0.02 || wy > 0.98) continue;
+          if (handScale < 0.042) continue;
+        } else {
+          if (wx < activeMinX || wx > activeMaxX || wy < activeMinY || wy > activeMaxY) continue;
+          if (armAnchors.length > 0) {
+            let minAnchorDist = Infinity;
+            for (let j = 0; j < armAnchors.length; j += 1) {
+              const a = armAnchors[j];
+              const d = Math.hypot((wx - a.x) * ax, wy - a.y);
+              if (d < minAnchorDist) minAnchorDist = d;
+            }
+            if (minAnchorDist > Math.max(0.32, shoulderSpan * 1.05)) continue;
+          }
+          if (handScale < Math.max(0.055, shoulderSpan * 0.21)) continue;
         }
       } else {
-        if (handScale < 0.072) continue;
+        if (handScale < (singleHandDetected ? 0.042 : 0.072)) continue;
         if (wx < 0.06 || wx > 0.94 || wy < 0.05 || wy > 0.95) continue;
       }
 
@@ -1348,6 +1350,237 @@
       if (!Number.isFinite(out[k])) out[k] = 0;
     }
     return out;
+  }
+
+  function extractHand96Features(worldLandmarks) {
+    const out = new Float32Array(HAND_FEATURES_96);
+    if (!Array.isArray(worldLandmarks) || worldLandmarks.length < 21) return out;
+    const w0 = worldLandmarks[0];
+    if (!w0) return out;
+
+    const vSub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+    const vScale = (a, s) => ({ x: a.x * s, y: a.y * s, z: a.z * s });
+    const vDot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+    const vNorm = (a) => Math.hypot(a.x, a.y, a.z);
+    const vCross = (a, b) => ({
+      x: a.y * b.z - a.z * b.y,
+      y: a.z * b.x - a.x * b.z,
+      z: a.x * b.y - a.y * b.x
+    });
+
+    const p = new Array(21);
+    for (let i = 0; i < 21; i += 1) {
+      const pt = worldLandmarks[i];
+      if (!pt) return out;
+      p[i] = {
+        x: pt.x - w0.x,
+        y: pt.y - w0.y,
+        z: (pt.z || 0) - (w0.z || 0)
+      };
+    }
+
+    let palmScale = vNorm(p[9]);
+    if (palmScale < 1e-4) {
+      palmScale = (vNorm(p[5]) + vNorm(p[17])) * 0.5;
+    }
+    palmScale = Math.max(palmScale, 1e-4);
+
+    const q = new Array(21);
+    for (let i = 0; i < 21; i += 1) {
+      q[i] = vScale(p[i], 1 / palmScale);
+    }
+
+    const e_y = vScale(q[9], 1 / Math.max(vNorm(q[9]), 1e-4));
+    const raw_x = vSub(q[5], q[17]);
+    let u_x = vSub(raw_x, vScale(e_y, vDot(raw_x, e_y)));
+    if (vNorm(u_x) < 1e-4) {
+      const fallback = Math.abs(vDot({ x: 1, y: 0, z: 0 }, e_y)) > 0.9
+        ? { x: 0, y: 0, z: 1 }
+        : { x: 1, y: 0, z: 0 };
+      u_x = vSub(fallback, vScale(e_y, vDot(fallback, e_y)));
+    }
+    const e_x = vScale(u_x, 1 / Math.max(vNorm(u_x), 1e-4));
+    const raw_z = vCross(e_x, e_y);
+    const e_z = vScale(raw_z, 1 / Math.max(vNorm(raw_z), 1e-4));
+
+    const qLocal = new Array(21);
+    let o = 0;
+    for (let i = 0; i < 21; i += 1) {
+      const lx = vDot(q[i], e_x);
+      const ly = vDot(q[i], e_y);
+      const lz = vDot(q[i], e_z);
+      qLocal[i] = { x: lx, y: ly, z: lz };
+      out[o] = lx;
+      out[o + 1] = ly;
+      out[o + 2] = lz;
+      o += 3;
+    }
+
+    out[o] = e_x.x; out[o + 1] = e_x.y; out[o + 2] = e_x.z;
+    out[o + 3] = e_y.x; out[o + 4] = e_y.y; out[o + 5] = e_y.z;
+    out[o + 6] = e_z.x; out[o + 7] = e_z.y; out[o + 8] = e_z.z;
+    o += 9;
+
+    for (let i = 0; i < ALPHABET_JOINT_TRIPLETS.length; i += 1) {
+      const [a, b, c] = ALPHABET_JOINT_TRIPLETS[i];
+      out[o] = angleDeg(q[a], q[b], q[c]) / 180;
+      o += 1;
+    }
+
+    out[o] = dist3(q[4], q[8]);
+    out[o + 1] = dist3(q[4], q[12]);
+    out[o + 2] = dist3(q[4], q[16]);
+    out[o + 3] = dist3(q[4], q[20]);
+    out[o + 4] = dist3(q[4], q[10]);
+    out[o + 5] = dist3(q[4], q[6]);
+    out[o + 6] = dist3(q[8], q[12]);
+    out[o + 7] = dist3(q[12], q[16]);
+    out[o + 8] = qLocal[8].z - qLocal[12].z;
+
+    for (let k = 0; k < out.length; k += 1) {
+      if (!Number.isFinite(out[k])) out[k] = 0;
+    }
+    return out;
+  }
+
+  function extractKinematic18dSequence(
+    history,
+    targetLen = KINEMATIC_SEQ_LEN,
+    nowMs = null,
+    scalerMean = null,
+    scalerStd = null
+  ) {
+    if (!Array.isArray(history) || history.length < 6) return null;
+    const newest = history[history.length - 1];
+    const refNow = Number.isFinite(nowMs) ? nowMs : newest.at;
+    const recent = history.filter((item) => item && (refNow - item.at) >= 0 && (refNow - item.at) <= 1150);
+    if (recent.length < 6) return null;
+
+    const t0 = recent[0].at;
+    const t1 = recent[recent.length - 1].at;
+    if (t1 - t0 < 320) return null;
+
+    const seq = new Array(targetLen);
+    const scales = new Array(targetLen);
+    for (let s = 0; s < targetLen; s += 1) {
+      const targetT = t0 + ((t1 - t0) * s) / Math.max(1, targetLen - 1);
+      let hi = recent.length - 1;
+      for (let i = 1; i < recent.length; i += 1) {
+        if (recent[i].at >= targetT) {
+          hi = i;
+          break;
+        }
+      }
+      const lo = Math.max(0, hi - 1);
+      const a = recent[lo];
+      const b = recent[hi];
+      const dt = Math.max(1e-6, b.at - a.at);
+      const alpha = a === b ? 0 : clamp((targetT - a.at) / dt, 0, 1);
+      const lerp3 = (p, q) => [
+        p[0] + (q[0] - p[0]) * alpha,
+        p[1] + (q[1] - p[1]) * alpha,
+        (p[2] || 0) + ((q[2] || 0) - (p[2] || 0)) * alpha
+      ];
+      const aKnk = Array.isArray(a.knuckle) ? a.knuckle : a.wrist;
+      const bKnk = Array.isArray(b.knuckle) ? b.knuckle : b.wrist;
+      const aPalm = a.rawPalm2d || 0;
+      const bPalm = b.rawPalm2d || 0;
+      const aBbox = a.rawBbox2d || 0;
+      const bBbox = b.rawBbox2d || 0;
+      const rawPalm = aPalm + (bPalm - aPalm) * alpha;
+      const rawBbox = aBbox + (bBbox - aBbox) * alpha;
+
+      seq[s] = {
+        index: lerp3(a.index, b.index),
+        pinky: lerp3(a.pinky, b.pinky),
+        knuckle: lerp3(aKnk, bKnk)
+      };
+      scales[s] = Math.max(rawPalm, rawBbox);
+    }
+
+    const sortedScales = scales.slice().sort((a, b) => a - b);
+    const mid = Math.floor(sortedScales.length / 2);
+    const medianScale = sortedScales.length % 2 === 1
+      ? sortedScales[mid]
+      : (sortedScales[mid - 1] + sortedScales[mid]) * 0.5;
+    const scale = Math.max(medianScale, 0.04);
+
+    const hasScaler =
+      Array.isArray(scalerMean) && Array.isArray(scalerStd) &&
+      scalerMean.length >= KINEMATIC_NUM_FEATURES && scalerStd.length >= KINEMATIC_NUM_FEATURES;
+    const out = new Float32Array(targetLen * KINEMATIC_NUM_FEATURES);
+    const baseIdx = seq[0].index;
+    const basePnk = seq[0].pinky;
+    const baseKnk = seq[0].knuckle;
+    let prevIdx = [0, 0, 0];
+    let prevPnk = [0, 0, 0];
+    let prevKnk = [0, 0, 0];
+
+    for (let t = 0; t < targetLen; t += 1) {
+      const idxP = [
+        (seq[t].index[0] - baseIdx[0]) / scale,
+        (seq[t].index[1] - baseIdx[1]) / scale,
+        (seq[t].index[2] - baseIdx[2]) / scale
+      ];
+      const pnkP = [
+        (seq[t].pinky[0] - basePnk[0]) / scale,
+        (seq[t].pinky[1] - basePnk[1]) / scale,
+        (seq[t].pinky[2] - basePnk[2]) / scale
+      ];
+      const knkP = [
+        (seq[t].knuckle[0] - baseKnk[0]) / scale,
+        (seq[t].knuckle[1] - baseKnk[1]) / scale,
+        (seq[t].knuckle[2] - baseKnk[2]) / scale
+      ];
+      const idxV = t === 0 ? [0, 0, 0] : [idxP[0] - prevIdx[0], idxP[1] - prevIdx[1], idxP[2] - prevIdx[2]];
+      const pnkV = t === 0 ? [0, 0, 0] : [pnkP[0] - prevPnk[0], pnkP[1] - prevPnk[1], pnkP[2] - prevPnk[2]];
+      const knkV = t === 0 ? [0, 0, 0] : [knkP[0] - prevKnk[0], knkP[1] - prevKnk[1], knkP[2] - prevKnk[2]];
+      prevIdx = idxP;
+      prevPnk = pnkP;
+      prevKnk = knkP;
+
+      const row = [
+        idxP[0], idxP[1], idxP[2],
+        pnkP[0], pnkP[1], pnkP[2],
+        knkP[0], knkP[1], knkP[2],
+        idxV[0], idxV[1], idxV[2],
+        pnkV[0], pnkV[1], pnkV[2],
+        knkV[0], knkV[1], knkV[2]
+      ];
+      const offset = t * KINEMATIC_NUM_FEATURES;
+      for (let f = 0; f < KINEMATIC_NUM_FEATURES; f += 1) {
+        const raw = row[f];
+        const stdVal = hasScaler ? (raw - scalerMean[f]) / (scalerStd[f] || 1) : raw;
+        out[offset + f] = Number.isFinite(stdVal) ? stdVal : 0;
+      }
+    }
+    return out;
+  }
+
+  function applyTemperatureScaling(probs, temperature = 1.0) {
+    if (!probs || typeof probs.length !== 'number') return new Float32Array(0);
+    if (!Number.isFinite(temperature) || Math.abs(temperature - 1.0) < 0.02) {
+      return new Float32Array(probs);
+    }
+    const T = clamp(temperature, 0.45, 2.5);
+    const len = probs.length;
+    const scaled = new Float32Array(len);
+    let maxScaled = -Infinity;
+    for (let i = 0; i < len; i += 1) {
+      const s = Math.log(Math.max(1e-7, probs[i])) / T;
+      scaled[i] = s;
+      if (s > maxScaled) maxScaled = s;
+    }
+    let sum = 0;
+    for (let i = 0; i < len; i += 1) {
+      const e = Math.exp(scaled[i] - maxScaled);
+      scaled[i] = e;
+      sum += e;
+    }
+    if (sum > 0) {
+      for (let i = 0; i < len; i += 1) scaled[i] /= sum;
+    }
+    return scaled;
   }
 
   function standardizeFeatures(raw, scalerMean, scalerStd) {
@@ -1861,6 +2094,9 @@
     const knownLabels = options && Array.isArray(options.knownLabels) ? new Set(options.knownLabels) : null;
     const geometricId = options && options.geometricId ? options.geometricId : null;
     const featureMode = options && options.featureMode;
+    if (featureMode === 'hand_96d') {
+      return { label: best.label, score: Math.min(0.99, best.score), refined: false };
+    }
     const geoEntry = geometricId && GESTURE_BY_ID[geometricId];
     const geoLetter = geoEntry && geoEntry.kind === 'letter' ? geoEntry.letter : null;
 
@@ -2082,6 +2318,8 @@
     const enieWindow = recent.filter((item) => (refNow - item.at) >= 0 && (refNow - item.at) <= 1300);
     let minX = Infinity;
     let maxX = -Infinity;
+    let minKnkX = Infinity;
+    let maxKnkX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
     const dirSequence = [];
@@ -2092,6 +2330,11 @@
       const cy = p.index[1];
       if (cx < minX) minX = cx;
       if (cx > maxX) maxX = cx;
+      if (Array.isArray(p.knuckle)) {
+        const kx = p.knuckle[0] * ax;
+        if (kx < minKnkX) minKnkX = kx;
+        if (kx > maxKnkX) maxKnkX = kx;
+      }
       if (cy < minY) minY = cy;
       if (cy > maxY) maxY = cy;
       if (i > 0) {
@@ -2108,7 +2351,9 @@
       }
     }
     const reversals = Math.max(0, dirSequence.length - 1);
-    const spanX = Number.isFinite(maxX - minX) ? (maxX - minX) : 0;
+    const idxSpanX = Number.isFinite(maxX - minX) ? (maxX - minX) : 0;
+    const knkSpanX = Number.isFinite(maxKnkX - minKnkX) ? (maxKnkX - minKnkX) : 0;
+    const spanX = Math.max(idxSpanX, knkSpanX);
     const spanY = Number.isFinite(maxY - minY) ? (maxY - minY) : 0;
     const enieDuration = enieWindow.length >= 2 ? (enieWindow[enieWindow.length - 1].at - enieWindow[0].at) : 0;
     const enieMotionOk = (
@@ -2492,6 +2737,9 @@
     POSE_EMA_ALPHA,
     HAND_FEATURES_16,
     HAND_FEATURES_90,
+    HAND_FEATURES_96,
+    KINEMATIC_SEQ_LEN,
+    KINEMATIC_NUM_FEATURES,
     TRAJ_SEQ_LEN,
     TRAJ_NUM_FEATURES,
     TRAJ_DYNAMIC_LABELS,
@@ -2537,6 +2785,9 @@
     computePalmNormalUnit,
     extractHand16Angles,
     extractHand90Features,
+    extractHand96Features,
+    extractKinematic18dSequence,
+    applyTemperatureScaling,
     standardizeFeatures,
     standardizeTrajectorySequence,
     resampleTrajectorySequence,

@@ -16,6 +16,9 @@
   const {
     HAND_FEATURES_16,
     HAND_FEATURES_90,
+    HAND_FEATURES_96,
+    KINEMATIC_SEQ_LEN,
+    KINEMATIC_NUM_FEATURES,
     TRAJ_SEQ_LEN,
     TRAJ_NUM_FEATURES,
     TRAJ_DYNAMIC_LABELS,
@@ -56,6 +59,9 @@
     computePalmNormalUnit,
     extractHand16Angles,
     extractHand90Features,
+    extractHand96Features,
+    extractKinematic18dSequence,
+    applyTemperatureScaling,
     standardizeFeatures,
     standardizeTrajectorySequence,
     resampleTrajectorySequence,
@@ -109,7 +115,7 @@
   const ENIE_COMPATIBLE_LABELS = new Set(['N']);
   const ENIE_INCOMPATIBLE_LABELS = new Set([
     'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'K', 'L',
-    'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'Y', 'X'
+    'O', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'Y', 'X'
   ]);
   const Z_INCOMPATIBLE_LABELS = new Set([
     'Y', 'W', 'V', 'U', 'B', 'C', 'O', 'A', 'S', 'E', 'M', 'N', 'P', 'Q'
@@ -452,23 +458,45 @@
     }
   }
 
+  function getMetaLabels(meta) {
+    if (!meta) return [];
+    if (Array.isArray(meta.labels)) return meta.labels;
+    if (Array.isArray(meta.classes)) return meta.classes;
+    return [];
+  }
+
   function resolveStaticFeatureCount(meta) {
     if (!meta) return HAND_FEATURES_16;
-    if (meta.featureMode === 'angles_16d' || meta.numFeatures === HAND_FEATURES_16) {
-      return HAND_FEATURES_16;
+    if (meta.featureMode === 'hand_96d' || meta.inputDim === HAND_FEATURES_96 || meta.numFeatures === HAND_FEATURES_96) {
+      return HAND_FEATURES_96;
     }
-    if (meta.featureMode === 'hand_90d' || meta.numFeatures === HAND_FEATURES_90) {
+    if (meta.featureMode === 'hand_90d' || meta.inputDim === HAND_FEATURES_90 || meta.numFeatures === HAND_FEATURES_90) {
       return HAND_FEATURES_90;
     }
-    return typeof meta.numFeatures === 'number' && meta.numFeatures > 0 ? meta.numFeatures : HAND_FEATURES_16;
+    if (meta.featureMode === 'angles_16d' || meta.inputDim === HAND_FEATURES_16 || meta.numFeatures === HAND_FEATURES_16) {
+      return HAND_FEATURES_16;
+    }
+    const rawDim = meta.inputDim || meta.numFeatures;
+    return typeof rawDim === 'number' && rawDim > 0 ? rawDim : HAND_FEATURES_16;
+  }
+
+  function resolveTrajectorySpec(meta) {
+    const seqLen = (meta && (meta.seqLen || meta.sequenceLength)) || TRAJ_SEQ_LEN;
+    const numFeatures = (meta && (meta.inputDim || meta.numFeatures)) || TRAJ_NUM_FEATURES;
+    const featureMode = (meta && meta.featureMode) ||
+      (seqLen === KINEMATIC_SEQ_LEN && numFeatures === KINEMATIC_NUM_FEATURES ? 'kinematic_18d' : 'micro_gru_12d');
+    return { featureMode, seqLen, numFeatures };
   }
 
   function logSettledModelBundle(label, result) {
     if (result.status === 'fulfilled' && result.value) {
       const bundle = result.value;
       const meta = bundle.metadata || {};
-      const classCount = Array.isArray(meta.labels) ? meta.labels.length : (meta.numClasses || 0);
-      const featMode = meta.featureMode || (meta.sequenceLength ? `${meta.sequenceLength}x${meta.numFeatures}` : `${meta.numFeatures || '?'}d`);
+      const labels = getMetaLabels(meta);
+      const classCount = labels.length || meta.numClasses || 0;
+      const seqLen = meta.seqLen || meta.sequenceLength;
+      const numFeat = meta.inputDim || meta.numFeatures;
+      const featMode = meta.featureMode || (seqLen ? `${seqLen}x${numFeat}` : `${numFeat || '?'}d`);
       console.info(
         `[SeñaSegura · TF.js] Modelo cargado: ${bundle.name} | formato=${bundle.modelFormat} | clases=${classCount} | features=${featMode}`
       );
@@ -532,7 +560,7 @@
 
         if (alphabet) {
           const staticDim = resolveStaticFeatureCount(alphabet.metadata);
-          if (staticDim !== HAND_FEATURES_16 && staticDim !== HAND_FEATURES_90) {
+          if (staticDim !== HAND_FEATURES_16 && staticDim !== HAND_FEATURES_90 && staticDim !== HAND_FEATURES_96) {
             console.warn('[SeñaSegura · TF.js] Dimensión estática no soportada:', staticDim);
             alphabet = null;
           } else {
@@ -546,15 +574,15 @@
         }
 
         if (trajectory) {
-          if (
-            (trajectory.metadata.sequenceLength || TRAJ_SEQ_LEN) !== TRAJ_SEQ_LEN ||
-            (trajectory.metadata.numFeatures || TRAJ_NUM_FEATURES) !== TRAJ_NUM_FEATURES
-          ) {
+          const trajSpec = resolveTrajectorySpec(trajectory.metadata);
+          const isKinematic = trajSpec.seqLen === KINEMATIC_SEQ_LEN && trajSpec.numFeatures === KINEMATIC_NUM_FEATURES;
+          const isLegacyTraj = trajSpec.seqLen === TRAJ_SEQ_LEN && trajSpec.numFeatures === TRAJ_NUM_FEATURES;
+          if (!isKinematic && !isLegacyTraj) {
             console.warn('[SeñaSegura · TF.js] Shape incompatible en model_alfabeto_lsp_dinamico');
             trajectory = null;
           } else {
             try {
-              warmupTfModel(trajectory, [1, TRAJ_SEQ_LEN, TRAJ_NUM_FEATURES]);
+              warmupTfModel(trajectory, [1, trajSpec.seqLen, trajSpec.numFeatures]);
             } catch (warmErr) {
               console.warn('[SeñaSegura · TF.js] Error en warmup de model_alfabeto_lsp_dinamico:', warmErr);
               trajectory = null;
@@ -618,6 +646,9 @@
   }
 
   window.SenaSeguraVision = Object.freeze({
+    HAND_FEATURES_96,
+    KINEMATIC_SEQ_LEN,
+    KINEMATIC_NUM_FEATURES,
     clamp,
     classifyHand,
     resolveMultiHandGesture,
@@ -630,6 +661,9 @@
     canonicalizeHand3D,
     extractHand16Angles,
     extractHand90Features,
+    extractHand96Features,
+    extractKinematic18dSequence,
+    applyTemperatureScaling,
     standardizeFeatures,
     standardizeTrajectorySequence,
     resampleTrajectorySequence,
@@ -713,6 +747,7 @@
     let visionEngine = null;
     let enginePromise = null;
     let tfModels = null;
+    let staticProbEma = null;
     let preloadHandle = null;
     let preloadUsingIdle = false;
     let viewportSyncTimer = 0;
@@ -1173,6 +1208,7 @@
       dynamicSeqBuffer.length = 0;
       spellTrackBuffer.length = 0;
       alphaVoteBuffer.length = 0;
+      staticProbEma = null;
       prevPalmOrientation = null;
       latestPoseLandmarks = null;
       smoothedPoseLandmarks = null;
@@ -2363,6 +2399,7 @@
       if (progress >= 1 && !spellCandidate.confirmed) {
         spellCandidate.confirmed = true;
         alphaVoteBuffer.length = 0;
+      staticProbEma = null;
         const isSpace = spellCandidate.label === SPACE_TOKEN_LABEL;
         const tokenId = `spell:${spellCandidate.label}`;
         const last = lastAddedAt[tokenId];
@@ -2424,16 +2461,32 @@
       if (!(palm > 1e-6)) return;
 
       const worldPalm = curW ? Math.max(1e-4, dist3(curW[9], curW[0])) : palm;
+      const rawPalm2d = Math.hypot(cur[9].x - cur[0].x, cur[9].y - cur[0].y);
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let k = 0; k < cur.length; k += 1) {
+        const pt = cur[k];
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      const rawBbox2d = Number.isFinite(minX) ? Math.hypot(maxX - minX, maxY - minY) * 0.52 : 0;
       trajHistory.push({
         at: now,
         wrist: [cur[0].x, cur[0].y, cur[0].z || 0],
         index: [cur[8].x, cur[8].y, cur[8].z || 0],
         pinky: [cur[20].x, cur[20].y, cur[20].z || 0],
+        knuckle: [cur[9].x, cur[9].y, cur[9].z || 0],
         worldWrist: curW ? [curW[0].x, curW[0].y, curW[0].z || 0] : null,
         worldIndex: curW ? [curW[8].x, curW[8].y, curW[8].z || 0] : null,
         worldPinky: curW ? [curW[20].x, curW[20].y, curW[20].z || 0] : null,
         palm,
         worldPalm,
+        rawPalm2d,
+        rawBbox2d,
         normal: palmNormal && palmNormal.length >= 3 ? [palmNormal[0], palmNormal[1], palmNormal[2]] : [0, 0, 1],
         flip: normalizeHandedness(side) === 'Left' ? -1 : 1,
         mirrorSign: 1,
@@ -2462,7 +2515,8 @@
         now - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS &&
         ((label === 'Z' && lastStaticConfirmed.label === 'D' && lastTok.text === 'D') ||
          (label === 'J' && lastStaticConfirmed.label === 'I' && lastTok.text === 'I') ||
-         (label === 'Ñ' && lastStaticConfirmed.label === 'N' && lastTok.text === 'N'));
+         (label === 'Ñ' && (lastStaticConfirmed.label === 'N' || lastStaticConfirmed.label === 'M') &&
+           (lastTok.text === 'N' || lastTok.text === 'M')));
 
       if (replaceBase) {
         delete lastAddedAt[`spell:${lastStaticConfirmed.label}`];
@@ -2511,7 +2565,7 @@
       if (progressLabel) progressLabel.textContent = DEFAULT_PROGRESS_LABEL;
     }
 
-    function resolveDynamicPostureEmission(probs, labels, motion, postures, evalNow) {
+    function resolveDynamicPostureEmission(probs, labels, motion, postures, evalNow, isKinematicV2 = false) {
       const probMap = Object.create(null);
       let bestIdx = 0;
       let bestProb = -1;
@@ -2541,9 +2595,8 @@
       const alphaLabels =
         tfModels &&
         tfModels.alphabet &&
-        tfModels.alphabet.metadata &&
-        Array.isArray(tfModels.alphabet.metadata.labels)
-          ? tfModels.alphabet.metadata.labels
+        tfModels.alphabet.metadata
+          ? getMetaLabels(tfModels.alphabet.metadata)
           : [];
       const staticHasFullAlphabet = alphaLabels.length >= 15;
 
@@ -2565,7 +2618,32 @@
         motion.spanX >= 0.24 * lastPalmNow && pEnie >= ENIE_GRU_MIN_CONF;
       const enieHybridConsensus = motion.enieMotionOk && pEnie >= 0.52 && motion.spanX >= 0.28 * lastPalmNow && motion.reversals >= 3;
 
-      if (eniePostureOk && pStatic < 0.75 && (enieGruStrong || enieHybridConsensus)) {
+      if (isKinematicV2) {
+        const enieV2ContextOk = Boolean(
+          postures &&
+          (postures.handPointingDown ||
+            postures.enieFoldedPosture ||
+            postures.lspNDownPosture ||
+            hasStaticCandidate(new Set(['N', 'M', 'P']), 0.20) ||
+            ((lastStaticConfirmed.label === 'N' || lastStaticConfirmed.label === 'M') &&
+              evalNow - lastStaticConfirmed.at <= DYNAMIC_REPLACE_WINDOW_MS))
+        );
+        if (
+          pEnie >= 0.72 &&
+          pStatic < 0.30 &&
+          !activeIncompatible &&
+          !isWristSteady(spellTrackBuffer, 4) &&
+          motion.spanX >= 0.16 * lastPalmNow &&
+          enieV2ContextOk
+        ) {
+          matchedDyn = {
+            label: 'Ñ',
+            score: Math.min(0.99, pEnie),
+            rawProb: Math.max(bestProb, pEnie),
+            streakReq: pEnie >= 0.86 ? 1 : 2
+          };
+        }
+      } else if (eniePostureOk && pStatic < 0.75 && (enieGruStrong || enieHybridConsensus)) {
         const enieScore = Math.min(0.99, Math.max(pEnie, enieGruStrong ? ENIE_GRU_MIN_CONF : 0.72));
         matchedDyn = {
           label: 'Ñ',
@@ -2596,7 +2674,16 @@
           motion.zMotionOk &&
           pStatic < 0.85 &&
           (pZ >= 0.18 || (motion.zSpanX >= 0.38 * lastPalmNow && motion.zSpanY >= 0.26 * lastPalmNow));
-        if (zPostureOk && (zGruStrong || zHybridConsensus)) {
+        if (isKinematicV2) {
+          if ((pZ >= 0.72 && pStatic < 0.30 && zPostureOk && motion.zSpanX >= 0.20 * lastPalmNow) || (zPostureOk && zHybridConsensus)) {
+            matchedDyn = {
+              label: 'Z',
+              score: Math.min(0.99, Math.max(pZ, 0.74)),
+              rawProb: Math.max(bestProb, pZ),
+              streakReq: (pZ >= 0.86 || motion.zMotionOk) ? 1 : 2
+            };
+          }
+        } else if (zPostureOk && (zGruStrong || zHybridConsensus)) {
           const zScore = Math.max(pZ, zGruStrong ? 0.72 : 0.74);
           matchedDyn = {
             label: 'Z',
@@ -2627,7 +2714,16 @@
         const jMotionOk = motion.dropY >= 0.32 * lastPalmNow && Math.abs(motion.hookDx) >= 0.18 * lastPalmNow;
         const jGruStrong = pJ >= ZJ_GRU_MIN_CONF && jMotionOk;
         const jHybridConsensus = motion.jMotionOk && pJ >= 0.30 && jMotionOk;
-        if (jPostureOk && pStatic < 0.70 && (jGruStrong || jHybridConsensus)) {
+        if (isKinematicV2) {
+          if ((pJ >= 0.72 && pStatic < 0.30 && jPostureOk && motion.dropY >= 0.18 * lastPalmNow) || (jPostureOk && pStatic < 0.70 && jHybridConsensus)) {
+            matchedDyn = {
+              label: 'J',
+              score: Math.min(0.99, Math.max(pJ, ZJ_GRU_MIN_CONF)),
+              rawProb: Math.max(bestProb, pJ),
+              streakReq: pJ >= 0.86 ? 1 : 2
+            };
+          }
+        } else if (jPostureOk && pStatic < 0.70 && (jGruStrong || jHybridConsensus)) {
           const jScore = Math.max(pJ, jGruStrong ? ZJ_GRU_MIN_CONF : 0.72);
           matchedDyn = {
             label: 'J',
@@ -2671,12 +2767,21 @@
     function evaluateTrajectoryGru(postures, now = performance.now()) {
       const entry = tfModels && tfModels.trajectory;
       if (!entry || !entry.model || !window.tf || isTrajectoryInferring) return;
-      const resampled = resampleTrajectorySequence(trajHistory, TRAJ_SEQ_LEN, now, { dzDamping: 0.35 });
-      if (!resampled || resampled.length < TRAJ_SEQ_LEN) return;
 
       const meta = entry.metadata || {};
-      const labels = Array.isArray(meta.labels) ? meta.labels : [];
-      const flat = standardizeTrajectorySequence(resampled, meta.scalerMean, meta.scalerStd);
+      const spec = resolveTrajectorySpec(meta);
+      const labels = getMetaLabels(meta);
+      const isKinematicV2 = spec.featureMode === 'kinematic_18d';
+      let flat = null;
+      if (isKinematicV2) {
+        flat = extractKinematic18dSequence(trajHistory, spec.seqLen, now, meta.scalerMean, meta.scalerStd);
+        if (!flat) return;
+      } else {
+        const resampled = resampleTrajectorySequence(trajHistory, spec.seqLen, now, { dzDamping: 0.35 });
+        if (!resampled || resampled.length < spec.seqLen) return;
+        flat = standardizeTrajectorySequence(resampled, meta.scalerMean, meta.scalerStd);
+      }
+
       const tokenAtCall = sessionToken;
       const epochAtCall = trajEpoch;
       const postureSnapshot = postures ? { ...postures } : null;
@@ -2685,7 +2790,7 @@
       let outTensor = null;
       try {
         outTensor = window.tf.tidy(() => {
-          const input = window.tf.tensor3d(flat, [1, TRAJ_SEQ_LEN, TRAJ_NUM_FEATURES], 'float32');
+          const input = window.tf.tensor3d(flat, [1, spec.seqLen, spec.numFeatures], 'float32');
           const out = entry.model.predict(input);
           return Array.isArray(out) ? out[0] : out;
         });
@@ -2701,7 +2806,7 @@
           if (tokenAtCall !== sessionToken || epochAtCall !== trajEpoch || !running) return;
           const evalNow = performance.now();
           const motion = analyzeTrajectoryMotion(trajHistory, evalNow);
-          const decision = resolveDynamicPostureEmission(probs, labels, motion, postureSnapshot || {}, evalNow);
+          const decision = resolveDynamicPostureEmission(probs, labels, motion, postureSnapshot || {}, evalNow, isKinematicV2);
 
           trajectoryState.label = decision.rawLabel;
           trajectoryState.prob = decision.rawProb;
@@ -2728,15 +2833,20 @@
 
       const meta = alphaEntry.metadata || {};
       const threshold = typeof meta.confidenceThreshold === 'number' ? meta.confidenceThreshold : 0.70;
-      const labels = Array.isArray(meta.labels) ? meta.labels : [];
+      const labels = getMetaLabels(meta);
       const expectedDim = resolveStaticFeatureCount(meta);
       const featureAspect = (video.videoWidth || 16) / (video.videoHeight || 9);
       const featureLandmarks = meta.coordSpace === '2d_image' && expectedDim === HAND_FEATURES_16
         ? singleHandCtx.primaryHand.map((p) => ({ x: p.x * featureAspect, y: p.y, z: 0 }))
         : singleHandCtx.worldFor90;
-      const rawFeatures = expectedDim === HAND_FEATURES_16
-        ? extractHand16Angles(featureLandmarks, singleHandCtx.rawMpSide)
-        : extractHand90Features(singleHandCtx.worldFor90, singleHandCtx.rawMpSide);
+      let rawFeatures;
+      if (expectedDim === HAND_FEATURES_96) {
+        rawFeatures = extractHand96Features(singleHandCtx.worldFor90);
+      } else if (expectedDim === HAND_FEATURES_16) {
+        rawFeatures = extractHand16Angles(featureLandmarks, singleHandCtx.rawMpSide);
+      } else {
+        rawFeatures = extractHand90Features(singleHandCtx.worldFor90, singleHandCtx.rawMpSide);
+      }
 
       const modelInputs = alphaEntry.model && alphaEntry.model.inputs;
       const modelInputShape = Array.isArray(modelInputs) && modelInputs[0] && Array.isArray(modelInputs[0].shape)
@@ -2790,10 +2900,26 @@
             (dynCandidate.streak > 0 && !steadyAtCall)
           ) return;
           const evalNow = performance.now();
+          const isHand96d = meta.featureMode === 'hand_96d';
+          let effectiveProbs = probs;
+          if (isHand96d) {
+            const calibrated = applyTemperatureScaling(
+              probs,
+              typeof meta.temperature === 'number' ? meta.temperature : 1.0
+            );
+            if (!staticProbEma || staticProbEma.length !== calibrated.length) {
+              staticProbEma = new Float32Array(calibrated);
+            } else {
+              for (let i = 0; i < calibrated.length; i += 1) {
+                staticProbEma[i] = 0.48 * staticProbEma[i] + 0.52 * calibrated[i];
+              }
+            }
+            effectiveProbs = staticProbEma;
+          }
 
           const ranked = [];
-          for (let i = 0; i < probs.length; i += 1) {
-            ranked.push({ label: i < labels.length ? labels[i] : '', score: probs[i] });
+          for (let i = 0; i < effectiveProbs.length; i += 1) {
+            ranked.push({ label: i < labels.length ? labels[i] : '', score: effectiveProbs[i] });
           }
           ranked.sort((a, b) => b.score - a.score);
           const top3 = ranked.slice(0, 3);
@@ -2805,7 +2931,8 @@
 
           const rawLabel = ptsSnapshot ? (refined ? refined.label : '') : (top3[0] ? top3[0].label : '');
           const bestProb = ptsSnapshot ? (refined ? refined.score : 0) : (top3[0] ? top3[0].score : 0);
-          const secondCandidate = top3.find((c) => c && c.label && c.label !== rawLabel && c.label !== 'U') || top3[1];
+          const secondCandidate =
+            top3.find((c) => c && c.label && c.label !== rawLabel && (isHand96d || c.label !== 'U')) || top3[1];
           const secondLabelRaw = rawLabel && secondCandidate ? secondCandidate.label : '';
           const secondProb = rawLabel && secondCandidate ? secondCandidate.score : 0;
 
@@ -2881,7 +3008,7 @@
               cand.label &&
               cand.label !== STATIC_SPACE_LABEL &&
               cand.label !== rawLabel &&
-              cand.label !== 'U' &&
+              (isHand96d || cand.label !== 'U') &&
               cand.score >= 0.05 &&
               spellAlts.length < 3
             ) {
@@ -2890,17 +3017,19 @@
           });
           if (staticSteady && resolvedLabel) {
             alphaVoteBuffer.push({ label: resolvedLabel, score: resolvedScore, alts: spellAlts });
-            if (alphaVoteBuffer.length > 4) alphaVoteBuffer.shift();
+            if (alphaVoteBuffer.length > (isHand96d ? 3 : 4)) alphaVoteBuffer.shift();
             const matchingVotes = alphaVoteBuffer.filter((vote) => vote.label === resolvedLabel);
-            if (matchingVotes.length >= 3) {
+            if (matchingVotes.length >= (isHand96d ? 2 : 3)) {
               const averageScore = matchingVotes.reduce((sum, vote) => sum + vote.score, 0) / matchingVotes.length;
               feedSpellLetter(resolvedLabel, averageScore, evalNow, matchingVotes[matchingVotes.length - 1].alts);
             }
           } else if (staticSteady) {
             alphaVoteBuffer.length = 0;
+      staticProbEma = null;
             feedSpellLetter(null, 0, evalNow);
           } else {
             alphaVoteBuffer.length = 0;
+      staticProbEma = null;
             if (spellCandidate.label) {
               resetSpellCandidate();
               setProgress(0);
@@ -2922,6 +3051,7 @@
     /* ---------- Procesamiento de resultados MediaPipe (helpers desacoplados) ---------- */
     function handleNoHandsFrame(poseForFrame, aspect, now) {
       alphaVoteBuffer.length = 0;
+      staticProbEma = null;
       resetHandFilter('Left');
       resetHandFilter('Right');
       resetWorldFilter('Left');
@@ -3091,6 +3221,7 @@
       let wideArmMotion = false;
       if (handEntries.length >= 2) {
         alphaVoteBuffer.length = 0;
+      staticProbEma = null;
         lastLetterConfirmedAt = 0;
         wristMacroBuffer.length = 0;
         recentStaticHistory.length = 0;

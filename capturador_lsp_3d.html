@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SeñaSegura · Capturador 3D LSP (Nivel 2 · Abecedario Completo)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #273549;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --accent: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .badge.ok { border-color: var(--accent); color: #6ee7b7; }
+    .badge.warn { border-color: var(--warn); color: #fcd34d; }
+    .badge.err { border-color: var(--danger); color: #fca5a5; }
+    main {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 16px 20px 28px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(340px, 0.95fr);
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .tab-btn {
+      flex: 1;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+    .tab-btn.active {
+      background: var(--primary);
+      border-color: #60a5fa;
+    }
+    .stage-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #020617;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2px solid var(--border);
+    }
+    .stage-wrap.recording {
+      border-color: var(--danger);
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25);
+    }
+    .stage-wrap.countdown {
+      border-color: var(--warn);
+    }
+    video, canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .mirror { transform: scaleX(-1); }
+    .hud-top {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .hud-pill {
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(255,255,255,0.18);
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+    .hud-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .countdown-num {
+      font-size: 5rem;
+      font-weight: 900;
+      color: #fde047;
+      text-shadow: 0 4px 20px rgba(0,0,0,0.85);
+    }
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+      align-items: center;
+    }
+    button {
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .btn {
+      padding: 10px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-weight: 700;
+      font-size: 0.9rem;
+    }
+    .btn:hover:not(:disabled) { filter: brightness(1.12); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); border-color: #60a5fa; }
+    .btn-rec { background: #dc2626; border-color: #f87171; }
+    .btn-ok { background: #059669; border-color: #34d399; }
+    .btn-warn { background: #b45309; border-color: #fbbf24; }
+    .progress-bar {
+      width: 100%;
+      height: 12px;
+      background: #020617;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      margin-top: 10px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #3b82f6, #10b981);
+      transition: width 0.08s linear;
+    }
+    .cue-box {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #0b1220;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .cue-letter {
+      min-width: 68px;
+      height: 68px;
+      border-radius: 12px;
+      background: var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 2rem;
+      font-weight: 900;
+    }
+    .cue-letter.small { font-size: 1rem; padding: 0 8px; }
+    .cue-info h2 { margin: 0 0 4px; font-size: 1.05rem; }
+    .cue-info p { margin: 0; font-size: 0.88rem; color: #cbd5e1; }
+    .grid-classes {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+      gap: 7px;
+      margin-top: 10px;
+    }
+    .class-chip {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 4px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-weight: 800;
+      font-size: 0.95rem;
+    }
+    .class-chip small {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .class-chip.selected {
+      border: 2px solid #60a5fa;
+      background: #1d4ed8;
+    }
+    .class-chip.done {
+      border-color: var(--accent);
+      background: rgba(16, 185, 129, 0.16);
+    }
+    .class-chip.done.selected {
+      background: #047857;
+      border-color: #6ee7b7;
+    }
+    .summary-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 0.88rem;
+      color: #cbd5e1;
+      margin-bottom: 8px;
+    }
+    .export-box {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .hint {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin: 6px 0 0;
+    }
+    kbd {
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 1px 6px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .status-log {
+      margin-top: 10px;
+      font-size: 0.83rem;
+      color: #93c5fd;
+      min-height: 20px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>
+      <span>SeñaSegura · Capturador 3D LSP</span>
+      <span class="badge" id="mp-status">Cargando MediaPipe...</span>
+    </h1>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <span class="badge ok" id="db-status">Autoguardado IndexedDB listo</span>
+      <span class="badge" id="total-badge">Estáticas: 0 · Dinámicas: 0</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- COLUMNA IZQUIERDA: CÁMARA Y CONTROL -->
+    <section class="card">
+      <div class="stage-wrap" id="stage-wrap">
+        <video id="video" class="mirror" playsinline muted></video>
+        <canvas id="canvas" class="mirror"></canvas>
+        <div class="hud-top">
+          <div class="hud-pill" id="hud-hand">Mano: esperando...</div>
+          <div class="hud-pill" id="hud-rec">En reposo</div>
+        </div>
+        <div class="hud-center">
+          <div class="countdown-num" id="countdown-num"></div>
+        </div>
+      </div>
+
+      <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+
+      <div class="controls-row">
+        <button class="btn btn-primary" id="btn-cam">Activar Cámara</button>
+        <button class="btn btn-rec" id="btn-record" disabled>Grabar clase (<kbd>Espacio</kbd>)</button>
+        <button class="btn" id="btn-next" disabled>Siguiente clase →</button>
+        <button class="btn" id="btn-mirror">Espejo: ON</button>
+        <button class="btn" id="btn-clear-class" disabled>Borrar esta clase</button>
+      </div>
+
+      <div class="cue-box">
+        <div class="cue-letter" id="cue-letter">A</div>
+        <div class="cue-info">
+          <h2 id="cue-title">Letra A (Estática · Meta: 120 frames)</h2>
+          <p id="cue-desc">Puño cerrado con el pulgar apoyado al costado del índice. Gira levemente la muñeca ±15° durante la grabación.</p>
+        </div>
+      </div>
+
+      <div class="status-log" id="status-log">
+        Paso 1: Abre este archivo desde tu servidor local (Live Server o <code>python -m http.server 8000</code>) y pulsa "Activar Cámara".
+      </div>
+    </section>
+
+    <!-- COLUMNA DERECHA: SELECTOR DE CLASES Y EXPORTACIÓN -->
+    <section class="card">
+      <div class="tabs">
+        <button class="tab-btn active" id="tab-static">1. Estáticas (25 clases · A–Y + Espacio)</button>
+        <button class="tab-btn" id="tab-dynamic">2. Dinámicas (J, Ñ, Z + Estática)</button>
+      </div>
+
+      <div class="summary-row">
+        <span id="mode-summary">Progreso estáticas: 0 / 25 completadas</span>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.84rem;">
+          <input type="checkbox" id="chk-auto-next" checked /> Avanzar automáticamente
+        </label>
+      </div>
+
+      <div class="grid-classes" id="class-grid"></div>
+
+      <p class="hint" id="mode-hint">
+        Consejo ML: Durante los ~4 segundos de cada letra, mueve muy ligeramente el ángulo de la mano (±15°) y distancia para darle robustez real al modelo <code>hand_96d</code>.
+      </p>
+
+      <div class="export-box">
+        <button class="btn btn-ok" id="btn-export-static">Descargar capturas_estaticas_lsp.json (0 frames)</button>
+        <button class="btn btn-ok" id="btn-export-dynamic">Descargar capturas_dinamicas_lsp.json (0 clips)</button>
+        <button class="btn btn-warn" id="btn-reset-all">Reiniciar toda la sesión</button>
+        <p class="hint">
+          Sube los archivos JSON descargados a tu Google Drive en:<br/>
+          <code>SeñaSegura_IA_LSP / 04_capturas_propias_lsp /</code>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    import {
+      FilesetResolver,
+      HandLandmarker
+    } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+    const STATIC_CLASSES = [
+      { id: "A", cue: "Puño cerrado, pulgar vertical al costado del índice (sin tapar dedos)." },
+      { id: "B", cue: "4 dedos juntos y estirados hacia arriba, pulgar doblado sobre la palma." },
+      { id: "C", cue: "Mano en arco abierto claro (pulgar bien separado del índice, en forma de C)." },
+      { id: "D", cue: "Índice recto arriba; pulgar tocando la punta del dedo medio formando círculo." },
+      { id: "E", cue: "Dedos flexionados en garra apoyados ENCIMA del pulgar recogido abajo." },
+      { id: "F", cue: "Índice y pulgar tocándose en círculo; medio, anular y meñique estirados arriba." },
+      { id: "G", cue: "Índice y pulgar paralelos apuntando de costado (horizontal)." },
+      { id: "H", cue: "Índice y medio juntos extendidos de costado (horizontal)." },
+      { id: "I", cue: "Puño cerrado con solo el meñique estirado arriba; pulgar pegado sobre los dedos." },
+      { id: "K", cue: "Índice y medio estirados arriba separados; pulgar apoyado entre ambos (en el medio)." },
+      { id: "L", cue: "Índice recto arriba y pulgar totalmente extendido hacia afuera en ángulo de 90°." },
+      { id: "M", cue: "Dorso al frente: 3 dedos (índice, medio, anular) estirados hacia ABAJO; meñique oculto." },
+      { id: "N", cue: "Dorso al frente: 2 dedos juntos (índice y medio) hacia ABAJO; anular y meñique recogidos." },
+      { id: "O", cue: "Todos los dedos curvados cerrando el círculo tocando firmemente el pulgar." },
+      { id: "P", cue: "Mano hacia abajo: índice hacia adelante/abajo y medio hacia abajo, pulgar entre ambos." },
+      { id: "Q", cue: "Mano hacia abajo: solo índice y pulgar apuntando hacia abajo; resto bien doblado." },
+      { id: "R", cue: "Índice y medio extendidos arriba cruzados entre sí." },
+      { id: "S", cue: "Puño completamente cerrado con el pulgar cruzado AL FRENTE sobre los dedos doblados." },
+      { id: "T", cue: "Puño cerrado con el pulgar metido entre índice y medio." },
+      { id: "U", cue: "LSP: pulgar y meñique o índice y medio juntos según tu uso estándar en SeñaSegura (haz la U exactamente como la haces en cámara)." },
+      { id: "V", cue: "Índice y medio extendidos arriba abiertos en V; pulgar sujetando anular/meñique." },
+      { id: "W", cue: "Índice, medio y anular extendidos arriba separados; meñique sujeto por pulgar." },
+      { id: "X", cue: "Índice doblado en gancho apuntando al frente/arriba; resto cerrado." },
+      { id: "Y", cue: "Pulgar y meñique bien extendidos hacia afuera; los 3 dedos centrales cerrados en palma." },
+      { id: "ESPACIO", cue: "Palma abierta relajada con los 5 dedos separados (seña de espacio / separación)." }
+    ];
+
+    const DYNAMIC_CLASSES = [
+      { id: "J", target: 15, cue: "Meñique extendido (como I) trazando la curva de la J hacia abajo y gancho." },
+      { id: "Ñ", target: 15, cue: "Postura N dorsal (2 dedos hacia abajo) oscilando suavemente de lado a lado." },
+      { id: "Z", target: 15, cue: "Índice extendido trazando los 3 segmentos de la Z (derecha → diagonal abajo → derecha)." },
+      { id: "ESTATICA", target: 20, cue: "Negativos difíciles: mantén N, I, D, L, C, O quietos o cambia de una letra a otra normal." }
+    ];
+
+    const STATIC_TARGET_FRAMES = 120;
+    const DYNAMIC_CLIP_FRAMES = 30;
+    const CONNECTIONS = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [5,9],[9,10],[10,11],[11,12],
+      [9,13],[13,14],[14,15],[15,16],
+      [13,17],[17,18],[18,19],[19,20],[0,17]
+    ];
+
+    // State
+    let handLandmarker = null;
+    let stream = null;
+    let running = false;
+    let mirror = true;
+    let mode = "static"; // "static" | "dynamic"
+    let selectedId = "A";
+    let recordingState = "idle"; // "idle" | "countdown" | "recording"
+    let recBuffer = [];
+    let lastVideoTime = -1;
+    let currentHand = null;
+
+    // Datasets in memory (synced to IndexedDB)
+    let staticData = {};   // { "A": [ { lm, wlm, hand }, ... ] }
+    let dynamicData = {};  // { "J": [ { frames: [ { lm, wlm, hand }, ... ] }, ... ] }
+
+    // DOM
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const stageWrap = document.getElementById("stage-wrap");
+    const mpStatus = document.getElementById("mp-status");
+    const dbStatus = document.getElementById("db-status");
+    const totalBadge = document.getElementById("total-badge");
+    const hudHand = document.getElementById("hud-hand");
+    const hudRec = document.getElementById("hud-rec");
+    const countdownNum = document.getElementById("countdown-num");
+    const progressFill = document.getElementById("progress-fill");
+    const btnCam = document.getElementById("btn-cam");
+    const btnRecord = document.getElementById("btn-record");
+    const btnNext = document.getElementById("btn-next");
+    const btnMirror = document.getElementById("btn-mirror");
+    const btnClearClass = document.getElementById("btn-clear-class");
+    const cueLetter = document.getElementById("cue-letter");
+    const cueTitle = document.getElementById("cue-title");
+    const cueDesc = document.getElementById("cue-desc");
+    const statusLog = document.getElementById("status-log");
+    const tabStatic = document.getElementById("tab-static");
+    const tabDynamic = document.getElementById("tab-dynamic");
+    const modeSummary = document.getElementById("mode-summary");
+    const modeHint = document.getElementById("mode-hint");
+    const classGrid = document.getElementById("class-grid");
+    const chkAutoNext = document.getElementById("chk-auto-next");
+    const btnExportStatic = document.getElementById("btn-export-static");
+    const btnExportDynamic = document.getElementById("btn-export-dynamic");
+    const btnResetAll = document.getElementById("btn-reset-all");
+
+    // --- IndexedDB Persistence ---
+    const DB_NAME = "SenaSeguraLSPCaptureDB_v3";
+    const STORE_NAME = "datasets";
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async function saveToDB() {
+      try {
+        const db = await openDB();
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        tx.objectStore(STORE_NAME).put({ staticData, dynamicData, savedAt: new Date().toISOString() }, "current");
+        await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = rej; });
+        dbStatus.textContent = "Guardado automático OK";
+        dbStatus.className = "badge ok";
+      } catch (err) {
+        console.warn("IndexedDB save error:", err);
+        dbStatus.textContent = "Sin autoguardado";
+        dbStatus.className = "badge warn";
+      }
+    }
+    async function loadFromDB() {
+      try {
+        const db = await openDB();
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const req = tx.objectStore(STORE_NAME).get("current");
+        const data = await new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = rej; });
+        if (data) {
+          staticData = data.staticData || {};
+          dynamicData = data.dynamicData || {};
+          statusLog.textContent = "Sesión anterior restaurada automáticamente desde IndexedDB.";
+        }
+      } catch (err) {
+        console.warn("IndexedDB load error:", err);
+      }
+    }
+
+    function getActiveList() {
+      return mode === "static" ? STATIC_CLASSES : DYNAMIC_CLASSES;
+    }
+
+    function getCountFor(id) {
+      return mode === "static" ? (staticData[id]?.length || 0) : (dynamicData[id]?.length || 0);
+    }
+
+    function getTargetFor(id) {
+      if (mode === "static") return STATIC_TARGET_FRAMES;
+      const item = DYNAMIC_CLASSES.find(c => c.id === id);
+      return item ? item.target : 15;
+    }
+
+    function renderUI() {
+      const list = getActiveList();
+      if (!list.some(c => c.id === selectedId)) selectedId = list[0].id;
+      const current = list.find(c => c.id === selectedId);
+      const count = getCountFor(selectedId);
+      const target = getTargetFor(selectedId);
+
+      cueLetter.textContent = selectedId;
+      cueLetter.className = selectedId.length > 2 ? "cue-letter small" : "cue-letter";
+      cueTitle.textContent = mode === "static"
+        ? `Clase ${selectedId} (Estática · ${count} / ${target} frames)`
+        : `Clase ${selectedId} (Dinámica · ${count} / ${target} clips de ${DYNAMIC_CLIP_FRAMES} frames)`;
+      cueDesc.textContent = current.cue;
+
+      // Grid
+      classGrid.innerHTML = "";
+      let completedCount = 0;
+      list.forEach(item => {
+        const c = getCountFor(item.id);
+        const t = getTargetFor(item.id);
+        const isDone = c >= t;
+        if (isDone) completedCount++;
+        const btn = document.createElement("button");
+        btn.className = "class-chip" + (item.id === selectedId ? " selected" : "") + (isDone ? " done" : "");
+        btn.innerHTML = `<span>${item.id}</span><small>${c}/${t}</small>`;
+        btn.onclick = () => {
+          if (recordingState !== "idle") return;
+          selectedId = item.id;
+          renderUI();
+        };
+        classGrid.appendChild(btn);
+      });
+
+      modeSummary.textContent = mode === "static"
+        ? `Progreso estáticas: ${completedCount} / ${STATIC_CLASSES.length} clases completadas`
+        : `Progreso dinámicas: ${completedCount} / ${DYNAMIC_CLASSES.length} clases completadas`;
+
+      modeHint.innerHTML = mode === "static"
+        ? "Consejo ML: Durante los ~4 segundos de cada letra, inclina y rota muy suavemente la mano (±15°) para darle robustez real al modelo <code>hand_96d</code>."
+        : "Consejo ML: Cada clic/Espacio graba 1 clip (~1 s). Para <strong>ESTATICA</strong>, graba clips manteniendo letras quietas (N, I, D, L, C, O) y cambios normales entre letras.";
+
+      const totalStatic = Object.values(staticData).reduce((a, b) => a + b.length, 0);
+      const totalDynamic = Object.values(dynamicData).reduce((a, b) => a + b.length, 0);
+      totalBadge.textContent = `Estáticas: ${totalStatic} · Dinámicas: ${totalDynamic}`;
+      btnExportStatic.textContent = `Descargar capturas_estaticas_lsp.json (${totalStatic} frames)`;
+      btnExportDynamic.textContent = `Descargar capturas_dinamicas_lsp.json (${totalDynamic} clips)`;
+      btnClearClass.disabled = count === 0 || recordingState !== "idle";
+      btnRecord.disabled = !running || !handLandmarker || recordingState !== "idle";
+      btnNext.disabled = recordingState !== "idle";
+    }
+
+    function round3(n) { return Math.round(n * 10000) / 10000; }
+    function packLandmarks(arr) {
+      return arr.map(p => [round3(p.x), round3(p.y), round3(p.z)]);
+    }
+
+    async function initMediaPipe() {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        );
+        handLandmarker = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+            delegate: "GPU"
+          },
+          runningMode: "VIDEO",
+          numHands: 1,
+          minHandDetectionConfidence: 0.45,
+          minHandPresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45
+        });
+        mpStatus.textContent = "MediaPipe 3D listo";
+        mpStatus.className = "badge ok";
+        renderUI();
+      } catch (err) {
+        console.error(err);
+        mpStatus.textContent = "Error cargando MediaPipe";
+        mpStatus.className = "badge err";
+        statusLog.textContent = "Error al inicializar MediaPipe. Verifica conexión a internet y usa http://localhost (no file://).";
+      }
+    }
+
+    async function toggleCamera() {
+      if (running) {
+        running = false;
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        stream = null;
+        video.srcObject = null;
+        btnCam.textContent = "Activar Cámara";
+        hudHand.textContent = "Mano: cámara inactiva";
+        renderUI();
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        running = true;
+        btnCam.textContent = "Detener Cámara";
+        statusLog.textContent = "Cámara activa. Coloca tu mano frente al lente y pulsa ESPACIO para grabar la clase actual.";
+        renderUI();
+        requestAnimationFrame(loop);
+      } catch (err) {
+        statusLog.textContent = "No se pudo acceder a la cámara: " + err.message;
+      }
+    }
+
+    function drawHand(lm) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!lm) return;
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = recordingState === "recording" ? "#f87171" : "#38bdf8";
+      for (const [a, b] of CONNECTIONS) {
+        ctx.beginPath();
+        ctx.moveTo(lm[a].x * canvas.width, lm[a].y * canvas.height);
+        ctx.lineTo(lm[b].x * canvas.width, lm[b].y * canvas.height);
+        ctx.stroke();
+      }
+      for (let i = 0; i < lm.length; i++) {
+        ctx.beginPath();
+        ctx.fillStyle = i <= 4 ? "#fbbf24" : "#34d399";
+        ctx.arc(lm[i].x * canvas.width, lm[i].y * canvas.height, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function finishRecording() {
+      const target = mode === "static" ? STATIC_TARGET_FRAMES : DYNAMIC_CLIP_FRAMES;
+      if (mode === "static") {
+        if (!staticData[selectedId]) staticData[selectedId] = [];
+        staticData[selectedId].push(...recBuffer);
+        statusLog.textContent = `Guardados +${recBuffer.length} frames para "${selectedId}" (total: ${staticData[selectedId].length}).`;
+      } else {
+        if (!dynamicData[selectedId]) dynamicData[selectedId] = [];
+        dynamicData[selectedId].push({ frames: recBuffer, createdAt: Date.now() });
+        statusLog.textContent = `Clip #${dynamicData[selectedId].length} guardado para "${selectedId}" (${recBuffer.length} frames).`;
+      }
+      recBuffer = [];
+      recordingState = "idle";
+      stageWrap.classList.remove("recording", "countdown");
+      hudRec.textContent = "En reposo";
+      progressFill.style.width = "0%";
+      saveToDB();
+
+      if (chkAutoNext.checked && getCountFor(selectedId) >= getTargetFor(selectedId)) {
+        goNextClass();
+      } else {
+        renderUI();
+      }
+    }
+
+    function startRecording() {
+      if (!running || !handLandmarker || recordingState !== "idle") return;
+      recordingState = "countdown";
+      recBuffer = [];
+      stageWrap.classList.add("countdown");
+      hudRec.textContent = "Prepárate...";
+      renderUI();
+
+      let ticks = mode === "static" ? 2 : 1;
+      countdownNum.textContent = String(ticks);
+      const timer = setInterval(() => {
+        ticks--;
+        if (ticks > 0) {
+          countdownNum.textContent = String(ticks);
+        } else {
+          clearInterval(timer);
+          countdownNum.textContent = "";
+          stageWrap.classList.remove("countdown");
+          stageWrap.classList.add("recording");
+          recordingState = "recording";
+          hudRec.textContent = `GRABANDO "${selectedId}"...`;
+        }
+      }, 750);
+    }
+
+    function goNextClass() {
+      const list = getActiveList();
+      const idx = list.findIndex(c => c.id === selectedId);
+      const next = list[(idx + 1) % list.length];
+      selectedId = next.id;
+      renderUI();
+    }
+
+    function loop() {
+      if (!running) return;
+      if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+        lastVideoTime = video.currentTime;
+        if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+        }
+        const now = performance.now();
+        const res = handLandmarker.detectForVideo(video, now);
+        if (res.landmarks && res.landmarks.length > 0) {
+          const lm = res.landmarks[0];
+          const wlm = (res.worldLandmarks && res.worldLandmarks[0]) ? res.worldLandmarks[0] : lm;
+          const hand = res.handedness?.[0]?.[0]?.categoryName || "Right";
+          currentHand = { lm, wlm, hand };
+          hudHand.textContent = `Mano detectada (${hand})`;
+          drawHand(lm);
+
+          if (recordingState === "recording") {
+            const targetFrames = mode === "static" ? STATIC_TARGET_FRAMES : DYNAMIC_CLIP_FRAMES;
+            recBuffer.push({
+              lm: packLandmarks(lm),
+              wlm: packLandmarks(wlm),
+              hand
+            });
+            const pct = Math.min(100, Math.round((recBuffer.length / targetFrames) * 100));
+            progressFill.style.width = pct + "%";
+            hudRec.textContent = `GRABANDO "${selectedId}": ${recBuffer.length}/${targetFrames}`;
+            if (recBuffer.length >= targetFrames) {
+              finishRecording();
+            }
+          }
+        } else {
+          currentHand = null;
+          hudHand.textContent = "Sin mano en cámara (acerca o muestra la mano)";
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      }
+      requestAnimationFrame(loop);
+    }
+
+    function downloadJSON(obj, filename) {
+      const blob = new Blob([JSON.stringify(obj)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    // Events
+    btnCam.onclick = toggleCamera;
+    btnRecord.onclick = startRecording;
+    btnNext.onclick = goNextClass;
+    btnMirror.onclick = () => {
+      mirror = !mirror;
+      video.classList.toggle("mirror", mirror);
+      canvas.classList.toggle("mirror", mirror);
+      btnMirror.textContent = `Espejo: ${mirror ? "ON" : "OFF"}`;
+    };
+    btnClearClass.onclick = () => {
+      if (recordingState !== "idle") return;
+      if (!confirm(`¿Borrar todas las capturas de "${selectedId}"?`)) return;
+      if (mode === "static") delete staticData[selectedId];
+      else delete dynamicData[selectedId];
+      saveToDB();
+      renderUI();
+    };
+    tabStatic.onclick = () => {
+      if (recordingState !== "idle") return;
+      mode = "static";
+      tabStatic.classList.add("active");
+      tabDynamic.classList.remove("active");
+      renderUI();
+    };
+    tabDynamic.onclick = () => {
+      if (recordingState !== "idle") return;
+      mode = "dynamic";
+      tabDynamic.classList.add("active");
+      tabStatic.classList.remove("active");
+      renderUI();
+    };
+    btnExportStatic.onclick = () => {
+      const payload = {
+        schema: "senasegura_lsp_static_3d_v3",
+        createdAt: new Date().toISOString(),
+        classes: STATIC_CLASSES.map(c => c.id),
+        samplesByClass: staticData
+      };
+      downloadJSON(payload, "capturas_estaticas_lsp.json");
+      statusLog.textContent = "Descargado capturas_estaticas_lsp.json. Súbelo a SeñaSegura_IA_LSP/04_capturas_propias_lsp/.";
+    };
+    btnExportDynamic.onclick = () => {
+      const payload = {
+        schema: "senasegura_lsp_dynamic_3d_v3",
+        createdAt: new Date().toISOString(),
+        classes: DYNAMIC_CLASSES.map(c => c.id),
+        clipsByClass: dynamicData
+      };
+      downloadJSON(payload, "capturas_dinamicas_lsp.json");
+      statusLog.textContent = "Descargado capturas_dinamicas_lsp.json. Súbelo a SeñaSegura_IA_LSP/04_capturas_propias_lsp/.";
+    };
+    btnResetAll.onclick = () => {
+      if (!confirm("¿Seguro que quieres borrar TODAS las capturas estáticas y dinámicas?")) return;
+      staticData = {};
+      dynamicData = {};
+      saveToDB();
+      renderUI();
+      statusLog.textContent = "Sesión reiniciada.";
+    };
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && document.activeElement.tagName !== "BUTTON") {
+        e.preventDefault();
+        startRecording();
+      } else if (e.code === "ArrowRight" && recordingState === "idle") {
+        goNextClass();
+      }
+    });
+
+    await loadFromDB();
+    renderUI();
+    initMediaPipe();
+  </script>
+</body>
+</html>

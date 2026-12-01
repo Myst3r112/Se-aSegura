@@ -1509,9 +1509,11 @@
       (pinkyExtendedStraight ? 1 : 0);
 
     const isCurled = (ang, tipIdx, pipIdx) => ang <= 125 && dist3(pts[tipIdx], pts[0]) <= dist3(pts[pipIdx], pts[0]) * 1.08;
+    const middleCurled = isCurled(midAng, 12, 10);
     const ringCurled = isCurled(ringAng, 16, 14);
     const pinkyCurled = isCurled(pinkyAng, 20, 18);
     const middleStrictCurled = midAng <= 108 && dist3(pts[12], pts[0]) <= dist3(pts[10], pts[0]) * 1.07;
+    const middleFoldedWithRing = Boolean(middleCurled && ringCurled);
     const indexCurled = isCurled(idxAng, 8, 6);
     const indexOnlyExtended = (
       idxAng >= 145 &&
@@ -1620,7 +1622,7 @@
       ringExt,
       pinkyExt,
       indexOnlyExtended,
-      pinkyOnlyExtended: pinkyExt && indexCurled && isCurled(midAng, 12, 10) && ringCurled,
+      pinkyOnlyExtended: pinkyExt && indexCurled && middleCurled && ringCurled,
       ringPinkyCurled: ringCurled && pinkyCurled,
       middleStrictCurled,
       middleFoldedWithRing,

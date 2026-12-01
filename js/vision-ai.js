@@ -985,7 +985,9 @@
       }
       placeholder.hidden = nextMode === 'live';
       if (nextMode !== 'live') {
-        placeholderText.textContent = PLACEHOLDER_TEXT[nextMode];
+        placeholderText.textContent = (nextMode === 'idle' && !cameraAiEnabled)
+          ? 'Modo solo video activo (traducción IA en pausa). Puedes escribir en Mensajería Asistida o activar “IA Cámara” para señar.'
+          : PLACEHOLDER_TEXT[nextMode];
       }
       const cameraOn = nextMode === 'loading' || nextMode === 'live';
       btnStartLabel.textContent = cameraOn ? 'Detener Cámara' : 'Activar Cámara';
@@ -1629,6 +1631,8 @@
       }
     }
 
+    let consecutiveFrameErrors = 0;
+
     /** Bucle de video ~60 fps: Manos cada frame; Pose cada 2 frames; Face omitido si TF.js activo. */
     function loop() {
       rafId = 0;
@@ -1648,10 +1652,12 @@
       lastSendAt = now;
 
       if (visionEngine.type === 'tasks') {
+        let handRes = null;
+        let ts = 0;
         try {
-          const ts = Math.max(lastDetectTs + 1, Math.round(now));
+          ts = Math.max(lastDetectTs + 1, Math.round(now));
           lastDetectTs = ts;
-          const handRes = visionEngine.handLandmarker.detectForVideo(video, ts);
+          handRes = visionEngine.handLandmarker.detectForVideo(video, ts);
 
           const tfActive = Boolean(tfModels || loadedTfModels);
           const runPoseNow = Boolean(visionEngine.poseLandmarker) && frameCounter % 2 === 0;
@@ -1701,8 +1707,6 @@
             }
           }
           frameCounter += 1;
-          handleResults(handRes, ts);
-          scheduleNextFrame();
         } catch (err) {
           console.warn('[Cámara IA]', err);
           if (running && visionEngine && !visionEngine.cpuFallbackUsed) {
@@ -1728,7 +1732,21 @@
           if (running) {
             failCameraToNotice('Ocurrió un error al analizar la cámara.');
           }
+          return;
         }
+
+        try {
+          handleResults(handRes, ts);
+          consecutiveFrameErrors = 0;
+        } catch (frameErr) {
+          consecutiveFrameErrors += 1;
+          console.error('[Cámara IA] Error procesando frame:', frameErr);
+          if (consecutiveFrameErrors > 15 && running) {
+            failCameraToNotice('Ocurrió un error al analizar la cámara.');
+            return;
+          }
+        }
+        scheduleNextFrame();
       } else if (visionEngine.type === 'legacy') {
         if (!isLegacyProcessing) {
           isLegacyProcessing = true;

@@ -9,12 +9,12 @@
   <link rel="icon" href="../favicon.ico" type="image/x-icon">
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../assets/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../css/styles.css?v=50">
-  <script src="../js/qr-iso.js?v=50" defer></script>
-  <script src="../js/main.js?v=50" defer></script>
-  <script src="../js/gemini-lsp.js?v=50" defer></script>
-  <script src="../js/vision-math.js?v=50" defer></script>
-  <script src="../js/vision-ai.js?v=50" defer></script>
+  <link rel="stylesheet" href="../css/styles.css?v=53">
+  <script src="../js/qr-iso.js?v=53" defer></script>
+  <script src="../js/main.js?v=53" defer></script>
+  <script src="../js/gemini-lsp.js?v=53" defer></script>
+  <script src="../js/vision-math.js?v=53" defer></script>
+  <script src="../js/vision-ai.js?v=53" defer></script>
 </head>
 <body id="inicio" class="app-page">
   <a class="skip-link" href="#app-main">Saltar al contenido principal</a>
@@ -67,19 +67,26 @@
         <section class="app-welcome" id="app-welcome" aria-labelledby="app-welcome-title" tabindex="-1">
           <div class="app-welcome-head">
             <div class="app-welcome-title-row">
-              <h1 id="app-welcome-title" class="display-title">Bienvenido. Elige cómo comunicarte</h1>
-              <button type="button" class="btn-soft btn-app-help" id="btn-app-help" aria-label="Guía rápida de uso">
-                <span aria-hidden="true">?</span>
-                <span>Ayuda</span>
-              </button>
+              <div>
+                <h1 id="app-welcome-title" class="display-title">Bienvenido. Elige cómo comunicarte</h1>
+                <p class="section-lead">Sin registro y sin grabación de video. Puedes cambiar de canal durante la atención.</p>
+              </div>
+              <div class="app-welcome-help-group">
+                <button type="button" class="btn-soft btn-app-help" id="btn-app-tutorial" aria-label="Tutorial visual en Lengua de Señas Peruana">
+                  <span>Tutorial LSP</span>
+                </button>
+                <button type="button" class="btn-soft btn-app-help" id="btn-app-help" aria-label="Guía rápida de uso">
+                  <span aria-hidden="true">?</span>
+                  <span>Ayuda</span>
+                </button>
+              </div>
             </div>
-            <p class="section-lead">Sin registro y sin grabación de video. Puedes cambiar de canal durante la atención.</p>
           </div>
 
           <div class="channel-cards-grid" role="group" aria-label="Canal de comunicación">
             <button type="button" class="pref-chip channel-card is-active" data-channel="lsp" aria-pressed="true">
               <span class="channel-card-title">Intérprete LSP</span>
-              <span class="channel-card-sub">Videollamada humana en vivo</span>
+              <span class="channel-card-sub">Interpretación en vivo · DNI/montos verificados y constancia QR</span>
             </button>
             <button type="button" class="pref-chip channel-card" data-channel="camara" aria-pressed="false" aria-controls="vision-panel sim-chat-input">
               <span class="channel-card-title">Cámara IA y Texto</span>
@@ -116,13 +123,13 @@
                   autocomplete="off">
               </div>
             </div>
-          </div>
 
-          <div class="app-welcome-actions" id="app-lsp-actions">
-            <button type="button" class="btn btn-primary" id="btn-one-tap-start">
-              <img src="../assets/icons/arrow-white.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
-              <span id="btn-one-tap-label">Iniciar Atención</span>
-            </button>
+            <div class="app-welcome-actions" id="app-lsp-actions">
+              <button type="button" class="btn btn-primary" id="btn-one-tap-start">
+                <img src="../assets/icons/arrow-white.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
+                <span id="btn-one-tap-label">Iniciar Atención</span>
+              </button>
+            </div>
           </div>
         </section>
 
@@ -352,6 +359,17 @@
                   </div>
                 </div>
 
+                <div class="contingency-banner" id="sim-contingency-banner" role="alert" hidden>
+                  <div class="contingency-banner-copy">
+                    <strong>Sin intérpretes humanos disponibles en este momento</strong>
+                    <span>Tu atención no se detiene: puedes continuar de inmediato de forma autónoma conservando tu conversación actual.</span>
+                  </div>
+                  <div class="contingency-banner-actions">
+                    <button type="button" class="btn-primary" id="btn-fallback-to-camera">Continuar con Cámara IA y Texto</button>
+                    <button type="button" class="btn-soft" id="btn-dismiss-contingency">Reintentar cola LSP</button>
+                  </div>
+                </div>
+
                 <p class="interpreter-caption" id="sim-interpreter-caption" role="status" aria-live="polite">Intérprete LSP · En espera. Pulsa “Iniciar Atención” para conectar.</p>
 
                 <div class="video-badges-row" id="sim-video-badges">
@@ -429,13 +447,6 @@
                   <p class="chat-subtitle" id="sim-chat-sector-label">Banco · Datos de ejemplo</p>
                 </div>
 
-                <div class="chat-messages" id="sim-chat-messages" role="log" tabindex="0" aria-live="polite">
-                  <div class="chat-bubble chat-bubble-staff">
-                    <span class="chat-sender">Personal de ventanilla</span>
-                    <p>Por favor, confirma tu DNI y el monto de la operación.</p>
-                  </div>
-                </div>
-
                 <div class="sensitive-data-card" id="sim-sensitive-card">
                   <div class="sensitive-data-values" id="sim-sensitive-data">
                     <p class="sensitive-idle-note">Inicia la atención para verificar tu DNI y los datos del trámite. SeñaSegura es 100 % gratuito para el ciudadano.</p>
@@ -462,6 +473,13 @@
                   </form>
                 </div>
 
+                <div class="chat-messages" id="sim-chat-messages" role="log" tabindex="0" aria-live="polite">
+                  <div class="chat-bubble chat-bubble-staff">
+                    <span class="chat-sender">Personal de ventanilla</span>
+                    <p>Por favor, confirma tu DNI y el monto de la operación.</p>
+                  </div>
+                </div>
+
                 <p class="chat-disclaimer" id="sim-chat-disclaimer">
                   Datos ficticios. No ingreses información real en esta demostración.
                 </p>
@@ -483,15 +501,16 @@
                     autocomplete="off">
 
                   <div class="chat-form-actions">
-                    <button type="button" class="btn-soft btn-voice-dictation" id="btn-voice-dictation" aria-pressed="false">
+                    <button type="button" class="btn-soft btn-voice-dictation" id="btn-voice-dictation" aria-label="Dictar por voz del personal de ventanilla para que el ciudadano lea en pantalla" aria-pressed="false">
                       <img src="../assets/icons/mic.svg" alt="" width="18" height="18" class="icon-svg icon-primary">
-                      <span>Dictado de voz</span>
+                      <span>Dictar (Personal)</span>
                     </button>
                     <button type="submit" class="btn-soft btn-send-reply">
                       Enviar respuesta
                     </button>
                   </div>
                 </form>
+                <p class="chat-voice-status" id="chat-voice-status" role="status" aria-live="polite" hidden></p>
 
                 <div class="chat-finish-row" id="chat-finish-row" hidden>
                   <button type="button" class="btn btn-primary btn-finish-channel" id="btn-finish-session" disabled>
@@ -511,10 +530,7 @@
                 <p class="sim-session-meta">Sesión de demostración · Sin grabación de video</p>
               </div>
               <div class="sim-network-group">
-                <button type="button" class="btn btn-primary btn-console-back-compact" id="btn-console-back">
-                  <img src="../assets/icons/arrow-white.svg" alt="" width="20" height="20" class="icon-svg icon-on-primary">
-                  <span>Volver a Ventanilla</span>
-                </button>
+                <span class="status-pill" id="console-origin-pill">Origen: Ventanilla · &gt;30 fps HD</span>
               </div>
             </div>
             <p class="console-mobile-hint">Vista móvil adaptada (apilada). Para atención simultánea con glosario y notas, se recomienda escritorio o tablet horizontal.</p>
@@ -629,6 +645,11 @@
                 <div class="console-chat-panel">
                   <p class="console-notes-label" id="console-chat-heading">Mensajes de Ventanilla (en vivo)</p>
                   <div class="console-chat-feed" id="console-chat-feed" role="log" tabindex="0" aria-labelledby="console-chat-heading" aria-live="polite"></div>
+                  <form class="console-chat-form" id="console-chat-form">
+                    <label for="console-chat-input" class="visually-hidden">Enviar dato verificado a ventanilla</label>
+                    <input type="text" id="console-chat-input" class="chat-input" placeholder="Enviar DNI, nombre o monto…" autocomplete="off" maxlength="160">
+                    <button type="submit" class="btn-soft">Enviar</button>
+                  </form>
                 </div>
 
                 <div class="console-notes-panel">
@@ -654,7 +675,7 @@
 
                   <div class="console-pip-box" id="console-pip-box">
                     <div class="console-pip-header">
-                      <span class="console-pip-label">Tu autovista · Plano medio</span>
+                      <span class="console-pip-label">Autovista · Plano medio</span>
                       <button
                         type="button"
                         class="console-pip-toggle"
@@ -674,25 +695,30 @@
                     </div>
                   </div>
                 </div>
-                <p class="console-turn-status" id="console-turn-status" aria-live="polite">Interpretando a LSP</p>
+                <div class="console-turn-bar">
+                  <div class="console-turn-head">
+                    <p class="console-turn-status" id="console-turn-status" aria-live="polite">Interpretando a LSP</p>
+                    <button type="button" class="btn-soft btn-console-audio" id="btn-console-mic-toggle" aria-pressed="false">Micrófono activo · Supresión ruido ON</button>
+                  </div>
 
-                <div class="console-turn-controls">
-                  <button type="button" class="btn btn-primary" id="btn-console-to-lsp" aria-pressed="true">
-                    <svg class="icon-svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12H19M14 17L19 12L14 7"/></svg>
-                    <span>Interpretar a LSP</span>
-                    <kbd class="kbd-hint" aria-hidden="true">Alt+1</kbd>
-                  </button>
-                  <button type="button" class="btn btn-secondary" id="btn-console-to-es" aria-pressed="false">
-                    <svg class="icon-svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12H19M14 17L19 12L14 7"/></svg>
-                    <span>Voz a funcionario</span>
-                    <kbd class="kbd-hint" aria-hidden="true">Alt+2</kbd>
-                  </button>
-                  <button type="button" class="btn btn-secondary" id="btn-console-support">
-                    <span>Solicitar Apoyo / Transferir</span>
-                  </button>
+                  <div class="console-turn-controls">
+                    <button type="button" class="btn btn-primary" id="btn-console-to-lsp" aria-pressed="true">
+                      <svg class="icon-svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12H19M14 17L19 12L14 7"/></svg>
+                      <span>Interpretar a LSP</span>
+                      <kbd class="kbd-hint" aria-hidden="true">Alt+1</kbd>
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="btn-console-to-es" aria-pressed="false">
+                      <svg class="icon-svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12H19M14 17L19 12L14 7"/></svg>
+                      <span>Voz a funcionario</span>
+                      <kbd class="kbd-hint" aria-hidden="true">Alt+2</kbd>
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="btn-console-support">
+                      <span>Solicitar Apoyo / Transferir</span>
+                    </button>
+                  </div>
+
+                  <p class="console-support-notice" id="console-support-notice" hidden role="status" aria-live="polite"></p>
                 </div>
-
-                <p class="console-support-notice" id="console-support-notice" hidden role="status" aria-live="polite"></p>
               </div>
             </div>
           </div>
@@ -930,6 +956,35 @@
     </div>
   </dialog>
 
+  <dialog class="app-modal" id="modal-lsp-tutorial" aria-labelledby="modal-lsp-tutorial-title">
+    <div class="modal-body">
+      <div class="modal-header">
+        <h2 id="modal-lsp-tutorial-title" class="display-title-sm">Tutorial visual en LSP</h2>
+        <button type="button" class="btn-soft" data-close-modal="modal-lsp-tutorial" aria-label="Cerrar tutorial LSP">
+          Cerrar
+        </button>
+      </div>
+      <p class="muted-text">Guía rápida en Lengua de Señas Peruana para iniciar tu atención en ventanilla o cámara IA.</p>
+      <div class="lsp-player-frame">
+        <img
+          src="../assets/images/respuesta-lsp.png"
+          alt="Vista ilustrativa del tutorial visual en Lengua de Señas Peruana"
+          class="lsp-player-img"
+          loading="lazy"
+          decoding="async">
+      </div>
+      <p class="muted-text">
+        Esta imagen es ilustrativa. El video guía debe producirse y validarse con personas usuarias de LSP.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary" data-close-modal="modal-lsp-tutorial">
+          <img src="../assets/icons/arrow-white.svg" alt="" width="24" height="24" class="icon-svg icon-on-primary">
+          <span>Cerrar tutorial</span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
   <footer class="app-legal-footer" role="contentinfo">
     <p class="app-legal-note">Sin grabación de video · Purga automática al finalizar · Ley N.° 29733 · Entorno de demostración</p>
     <details class="demo-tools-menu">
@@ -945,6 +1000,9 @@
         </button>
         <button type="button" class="btn-contingency" id="btn-console-sim-alert">
           Simular alerta crítica
+        </button>
+        <button type="button" class="btn-soft" id="btn-sim-no-interpreters">
+          Simular sin intérpretes
         </button>
       </div>
     </details>

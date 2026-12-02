@@ -72,8 +72,7 @@
         },
         { label: 'Repetir en LSP', text: 'Por favor, repite en Lengua de Señas Peruana.' },
         { label: 'Pedir constancia', text: 'Necesito constancia impresa de la operación.' }
-      ],
-      dictationSample: 'Operación bancaria validada por S/ 150.00 en ventanilla.'
+      ]
     },
     Comisaría: {
       subtitle: 'Comisaría · Datos de ejemplo',
@@ -100,8 +99,7 @@
         },
         { label: 'Constancia por pérdida', text: 'Necesito constancia por pérdida de DNI.' },
         { label: 'Atención prioritaria', text: 'Solicito atención prioritaria por emergencia.' }
-      ],
-      dictationSample: 'Se toma registro de ocurrencia con apoyo de intérprete LSP.'
+      ]
     },
     Salud: {
       subtitle: 'Centro de Salud · Datos de ejemplo',
@@ -128,8 +126,7 @@
         },
         { label: 'Sin alergias', text: 'No presento alergias conocidas a medicamentos.' },
         { label: 'Escribir horarios', text: 'Por favor, escribe los horarios de la receta.' }
-      ],
-      dictationSample: 'Indicaciones médicas registradas: tomar 1 tableta cada 8 horas.'
+      ]
     },
     Municipal: {
       subtitle: 'Municipalidad · Datos de ejemplo',
@@ -159,8 +156,7 @@
           label: 'Confirmar datos',
           getText: (fields) => `Confirmo mis datos (DNI: ${fields[0].value} · ${fields[1].shortLabel}: ${fields[1].value}) para mesa de partes.`
         }
-      ],
-      dictationSample: 'Expediente 00412-2026 verificado en mesa de partes accesible.'
+      ]
     },
     'Otra sede / General': {
       subtitle: 'Otra sede / Atención general',
@@ -187,8 +183,7 @@
         },
         { label: 'Repetir en LSP', text: 'Por favor, repite en Lengua de Señas Peruana.' },
         { label: 'Pedir constancia', text: 'Necesito constancia de mi atención.' }
-      ],
-      dictationSample: 'Consulta general atendida en ventanilla accesible.'
+      ]
     }
   };
 
@@ -275,7 +270,6 @@
     cameraOff: false,
     cameraAngle: 'Frontal · Intérprete LSP',
     outageActive: false,
-    dictating: false,
     sensitiveFields: [
       { label: 'DNI', value: '00000000' },
       { label: 'Monto', value: 'S/ 150.00' }
@@ -712,10 +706,16 @@
     const btnFinishSession = $('btn-finish-session');
     const chatFinishRow = $('chat-finish-row');
     const btnAppHelp = $('btn-app-help');
+    const btnAppTutorial = $('btn-app-tutorial');
+    const btnConsoleMicToggle = $('btn-console-mic-toggle');
 
     const btnOutage = $('btn-simulate-outage');
     const contingencyBanner = $('contingency-banner');
     const contingencyMsg = $('contingency-message');
+    const simContingencyBanner = $('sim-contingency-banner');
+    const btnSimNoInterpreters = $('btn-sim-no-interpreters');
+    const btnFallbackToCamera = $('btn-fallback-to-camera');
+    const btnDismissContingency = $('btn-dismiss-contingency');
     const simNetworkStatus = $('sim-network-status');
     const simNetworkLabel = $('sim-network-label');
     const consoleNetworkLabel = $('console-network-label');
@@ -737,6 +737,8 @@
     const btnCancelProcedure = $('btn-cancel-procedure');
     const chatMessagesBox = $('sim-chat-messages');
     const consoleChatFeed = $('console-chat-feed');
+    const consoleChatForm = $('console-chat-form');
+    const consoleChatInput = $('console-chat-input');
     const quickTemplatesBox = $('sim-quick-templates');
     const btnCopyData = $('btn-copy-data');
     const btnEditDni = $('btn-edit-dni');
@@ -755,6 +757,7 @@
     const chatForm = $('sim-chat-form');
     const chatInput = $('sim-chat-input');
     const btnVoiceDictation = $('btn-voice-dictation');
+    const chatVoiceStatus = $('chat-voice-status');
 
     const interpreterStatusChips = document.querySelectorAll('.console-status-chip[data-interpreter-status]');
     const consoleInterpreterState = $('console-interpreter-state');
@@ -791,7 +794,6 @@
       emergencyInterval: null,
       connectingTimer: null,
       connectingStepTimer: null,
-      dictTimer: null,
       outageTimer1: null,
       outageTimer2: null,
       copyDataTimer: null,
@@ -801,18 +803,32 @@
       staffFocusTimer: null
     };
     let chatEpoch = 0;
+    let voiceRecognition = null;
+    let isListeningVoice = false;
+    let lastInputWasStaffVoice = false;
+
+    function setVoiceButtonListening(listening) {
+      isListeningVoice = listening;
+      if (!btnVoiceDictation) return;
+      btnVoiceDictation.setAttribute('aria-pressed', String(listening));
+      btnVoiceDictation.classList.toggle('is-listening', listening);
+      const btnLabel = btnVoiceDictation.querySelector('span');
+      if (btnLabel) btnLabel.textContent = listening ? 'Detener dictado' : 'Dictar (Personal)';
+    }
 
     function stopDictation() {
-      if (timers.dictTimer) {
-        clearInterval(timers.dictTimer);
-        timers.dictTimer = null;
+      if (voiceRecognition && isListeningVoice) {
+        try {
+          voiceRecognition.stop();
+        } catch (err) {
+          // Ignorar si el reconocimiento ya finalizó
+        }
       }
-      state.dictating = false;
-      if (btnVoiceDictation) {
-        btnVoiceDictation.setAttribute('aria-pressed', 'false');
-        const btnLabel = btnVoiceDictation.querySelector('span');
-        if (btnLabel) btnLabel.textContent = 'Dictado de voz';
-      }
+      setVoiceButtonListening(false);
+    }
+
+    function hideSimContingencyBanner() {
+      if (simContingencyBanner) simContingencyBanner.hidden = true;
     }
 
     function setNetworkIndicatorState(offline, label) {
@@ -1177,7 +1193,9 @@
         if (isCamera) closeCitizenDniForm(false);
       }
       if (chatDisclaimer) chatDisclaimer.hidden = isCamera;
-      if (quickTemplatesBox) quickTemplatesBox.hidden = isCamera;
+      if (quickTemplatesBox) {
+        quickTemplatesBox.hidden = isLsp && !state.sessionActive && !state.emergencyActive;
+      }
       if (consoleDataBox) consoleDataBox.hidden = isCamera;
       if (consoleStaffEditWrap) consoleStaffEditWrap.hidden = isCamera || getVisibleSensitiveFields().length < 2;
       const config = SIM_SECTORS[state.sector] || SIM_SECTORS.Banco;
@@ -1185,6 +1203,7 @@
       if (chatSectorLabel) chatSectorLabel.textContent = sectorSubtitle;
       if (consoleSectorLabel) consoleSectorLabel.textContent = sectorSubtitle;
       if (consoleProcedureVal) consoleProcedureVal.textContent = getEffectiveProcedure();
+      syncQuickTemplates();
 
       if (
         state.chatMessages.length === 1 &&
@@ -1198,6 +1217,12 @@
       }
       updateSessionMeta();
     }
+
+    const CAMERA_TEMPLATES = [
+      { label: 'Necesito ayuda con un trámite en ventanilla', text: 'Necesito ayuda con un trámite en ventanilla' },
+      { label: 'Por favor escribe o dicta más despacio', text: 'Por favor escribe o dicta más despacio' },
+      { label: 'Confirmo mis datos, solicito constancia', text: 'Confirmo mis datos, solicito constancia' }
+    ];
 
     const EMERGENCY_TEMPLATES = [
       { label: 'Necesito ayuda urgente', text: 'Necesito ayuda urgente en este momento.' },
@@ -1217,17 +1242,24 @@
 
     function syncQuickTemplates() {
       if (!quickTemplatesBox) return;
-      const templates = state.emergencyActive
-        ? EMERGENCY_TEMPLATES
-        : (SIM_SECTORS[state.sector] ? SIM_SECTORS[state.sector].templates : []);
+      const isCamera = state.channel === 'camara';
+      const templates = isCamera
+        ? CAMERA_TEMPLATES
+        : (state.emergencyActive
+          ? EMERGENCY_TEMPLATES
+          : (SIM_SECTORS[state.sector] ? SIM_SECTORS[state.sector].templates : []));
       quickTemplatesBox.textContent = '';
       templates.forEach((tpl, idx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'template-chip';
         btn.dataset.templateIndex = String(idx);
-        if (state.emergencyActive) btn.dataset.emergencyTemplate = '1';
-        if (!state.emergencyActive && idx === 0 && state.sector === 'Banco') {
+        if (isCamera) {
+          btn.dataset.cameraTemplate = '1';
+        } else if (state.emergencyActive) {
+          btn.dataset.emergencyTemplate = '1';
+        }
+        if (!isCamera && !state.emergencyActive && idx === 0 && state.sector === 'Banco') {
           btn.textContent = getVisibleSensitiveFields().length > 1 ? 'Confirmar DNI y monto' : 'Confirmar mi DNI';
         } else {
           btn.textContent = tpl.label;
@@ -1288,7 +1320,7 @@
       }
 
       if (sensitiveDataActions) sensitiveDataActions.hidden = idle;
-      if (quickTemplatesBox) quickTemplatesBox.hidden = state.channel === 'camara' || idle;
+      if (quickTemplatesBox) quickTemplatesBox.hidden = idle;
       if (consoleStaffEditWrap) consoleStaffEditWrap.hidden = state.channel === 'camara' || idle || visibleFields.length < 2;
       if (btnEditDni) btnEditDni.hidden = idle || !visibleFields[0];
       const showAmountEdit = !idle && Boolean(visibleFields[1] && visibleFields[1].isAmount);
@@ -1416,6 +1448,7 @@
       }
       if (!CHANNEL_INFO[ch]) return;
       const previous = state.channel;
+      hideSimContingencyBanner();
       if (ch !== 'lsp' && state.emergencyActive) deactivateEmergency({ syncUI: false });
       if (ch !== 'lsp' && state.connecting) cancelConnecting({ syncUI: false });
       state.channel = ch;
@@ -1663,6 +1696,7 @@
       if (btnOneTap) {
         btnOneTap.addEventListener('click', () => {
           if (state.connecting) return;
+          hideSimContingencyBanner();
           enterOperateScreen({ focusTarget: false });
 
           if (state.sessionActive) {
@@ -1738,6 +1772,41 @@
       channelChips.forEach((chip) => {
         chip.addEventListener('click', () => setChannel(chip.dataset.channel));
       });
+
+      if (btnSimNoInterpreters) {
+        btnSimNoInterpreters.addEventListener('click', () => {
+          if (state.channel !== 'lsp') setChannel('lsp');
+          if (simContingencyBanner) simContingencyBanner.hidden = false;
+          if (liveBadge) {
+            liveBadge.textContent = 'COLA OCUPADA';
+            liveBadge.className = 'video-live-badge is-connecting';
+          }
+          const occupiedText = 'Cola de intérpretes ocupada · Canal autónomo disponible';
+          if (interpreterCaption) interpreterCaption.textContent = occupiedText;
+          if (fullscreenCaption) fullscreenCaption.textContent = occupiedText;
+          if (btnFallbackToCamera) btnFallbackToCamera.focus();
+        });
+      }
+
+      if (btnFallbackToCamera) {
+        btnFallbackToCamera.addEventListener('click', () => {
+          hideSimContingencyBanner();
+          setChannel('camara');
+          appendMessage(
+            'Sistema SeñaSegura',
+            'Cambio inmediato a Cámara IA y Texto (operación autónoma sin espera).',
+            'staff'
+          );
+        });
+      }
+
+      if (btnDismissContingency) {
+        btnDismissContingency.addEventListener('click', () => {
+          hideSimContingencyBanner();
+          updateLiveBadge();
+          updateInterpreterCaption();
+        });
+      }
       sectorChips.forEach((chip) => {
         chip.addEventListener('click', () => {
           sectorChips.forEach((btn) => {
@@ -1852,9 +1921,11 @@
           const chip = e.target.closest('.template-chip');
           if (!chip) return;
           const idx = Number(chip.dataset.templateIndex);
-          const tpl = chip.dataset.emergencyTemplate === '1'
-            ? (Number.isInteger(idx) ? EMERGENCY_TEMPLATES[idx] : null)
-            : (SIM_SECTORS[state.sector] && Number.isInteger(idx) ? SIM_SECTORS[state.sector].templates[idx] : null);
+          const tpl = chip.dataset.cameraTemplate === '1'
+            ? (Number.isInteger(idx) ? CAMERA_TEMPLATES[idx] : null)
+            : (chip.dataset.emergencyTemplate === '1'
+              ? (Number.isInteger(idx) ? EMERGENCY_TEMPLATES[idx] : null)
+              : (SIM_SECTORS[state.sector] && Number.isInteger(idx) ? SIM_SECTORS[state.sector].templates[idx] : null));
           if (!tpl) return;
           const text = typeof tpl.getText === 'function' ? tpl.getText(getVisibleSensitiveFields()) : tpl.text;
           if (!text) return;
@@ -1964,38 +2035,79 @@
         btnCancelEditData.addEventListener('click', () => closeCitizenDniForm(true));
       }
 
+      const setVoiceStatus = (msg) => {
+        if (!chatVoiceStatus) return;
+        chatVoiceStatus.textContent = msg || '';
+        chatVoiceStatus.hidden = !msg;
+      };
+
       if (btnVoiceDictation && chatInput) {
-        btnVoiceDictation.addEventListener('click', () => {
-          if (state.dictating) return;
-          state.dictating = true;
-          btnVoiceDictation.setAttribute('aria-pressed', 'true');
-          const btnLabel = btnVoiceDictation.querySelector('span');
-          if (btnLabel) btnLabel.textContent = 'Escuchando…';
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-          const config = SIM_SECTORS[state.sector];
-          let sample = config ? config.dictationSample : 'Atención validada en ventanilla.';
-          if (state.channel === 'camara') {
-            sample = 'Atención en ventanilla validada por el personal.';
-          } else if (state.sector === 'Banco') {
-            const visibleFields = getVisibleSensitiveFields();
-            const amountField = visibleFields[1];
-            sample = amountField && amountField.isAmount && amountField.value
-              ? `Operación bancaria validada por ${amountField.value} en ventanilla.`
-              : 'Identidad y trámite bancario validados en ventanilla.';
-          }
-          const words = sample.split(' ');
-          let i = 0;
-          chatInput.value = '';
+        if (SpeechRec) {
+          voiceRecognition = new SpeechRec();
+          voiceRecognition.lang = 'es-PE';
+          voiceRecognition.interimResults = true;
+          voiceRecognition.continuous = false;
+          voiceRecognition.maxAlternatives = 1;
 
-          timers.dictTimer = setInterval(() => {
-            if (i < words.length) {
-              chatInput.value = `${chatInput.value}${i === 0 ? '' : ' '}${words[i]}`;
-              i += 1;
-            } else {
-              stopDictation();
-              chatInput.focus();
+          voiceRecognition.onresult = (event) => {
+            let finalText = '';
+            let interimText = '';
+            for (let i = 0; i < event.results.length; i += 1) {
+              const res = event.results[i];
+              const piece = res[0] ? res[0].transcript : '';
+              if (res.isFinal) finalText += piece;
+              else interimText += piece;
             }
-          }, 130);
+            const combined = `${finalText}${interimText}`.trim();
+            chatInput.value = combined;
+            lastInputWasStaffVoice = Boolean(combined);
+          };
+
+          voiceRecognition.onerror = (event) => {
+            setVoiceButtonListening(false);
+            const code = event && event.error ? event.error : '';
+            if (code === 'not-allowed' || code === 'service-not-allowed') {
+              setVoiceStatus('Permiso de micrófono denegado. Habilítalo en el navegador o escribe el mensaje.');
+            } else if (code === 'no-speech') {
+              setVoiceStatus('No se detectó voz. Intenta nuevamente o escribe el mensaje.');
+            } else {
+              setVoiceStatus('No se pudo iniciar el dictado por voz. Puedes escribir directamente.');
+            }
+          };
+
+          voiceRecognition.onend = () => {
+            setVoiceButtonListening(false);
+          };
+        }
+
+        btnVoiceDictation.addEventListener('click', () => {
+          if (isListeningVoice && voiceRecognition) {
+            voiceRecognition.stop();
+            setVoiceButtonListening(false);
+            return;
+          }
+          if (!SpeechRec || !voiceRecognition) {
+            setVoiceStatus('El dictado por voz requiere Chrome o Edge con micrófono habilitado. Puedes escribir directamente.');
+            return;
+          }
+          try {
+            setVoiceStatus('Escuchando al personal de ventanilla… habla claro cerca del micrófono.');
+            setVoiceButtonListening(true);
+            voiceRecognition.start();
+          } catch (err) {
+            setVoiceButtonListening(false);
+            setVoiceStatus('No se pudo iniciar el dictado por voz. Puedes escribir directamente.');
+          }
+        });
+      }
+
+      if (chatInput) {
+        chatInput.addEventListener('input', () => {
+          if (!chatInput.value.trim()) {
+            lastInputWasStaffVoice = false;
+          }
         });
       }
 
@@ -2004,25 +2116,24 @@
           e.preventDefault();
           const text = chatInput.value.trim();
           if (!text) return;
+          if (isListeningVoice && voiceRecognition) {
+            stopDictation();
+          }
           state.sessionActive = true;
-          appendMessage('Ciudadano / Usuario', text, 'user');
+
+          if (lastInputWasStaffVoice) {
+            appendMessage('Personal de ventanilla', text, 'staff');
+            lastInputWasStaffVoice = false;
+            setVoiceStatus('');
+          } else {
+            appendMessage('Ciudadano / Usuario', text, 'user');
+          }
+
           chatInput.value = '';
           updateOneTapButton();
           updateLiveBadge();
           updateStepsGuide();
           updateSessionMeta();
-
-          const epoch = chatEpoch;
-          if (timers.chatReplyTimer) clearTimeout(timers.chatReplyTimer);
-          timers.chatReplyTimer = setTimeout(() => {
-            timers.chatReplyTimer = null;
-            if (epoch !== chatEpoch) return;
-            appendMessage(
-              'Personal de ventanilla',
-              `Mensaje confirmado en ${getEffectiveSector()}. Puedes finalizar cuando estés listo para recibir tu código.`,
-              'staff'
-            );
-          }, 500);
         });
       }
     }
@@ -2038,6 +2149,34 @@
         btnConsoleToEs.addEventListener('click', () => {
           state.turnDirection = 'funcionario';
           updateTurnLabels();
+        });
+      }
+
+      if (consoleChatForm && consoleChatInput) {
+        consoleChatForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const text = consoleChatInput.value.trim();
+          if (!text) return;
+          appendMessage('Intérprete LSP', text, 'staff');
+          consoleChatInput.value = '';
+          consoleChatInput.focus({ preventScroll: true });
+        });
+      }
+
+      if (btnConsoleMicToggle) {
+        btnConsoleMicToggle.addEventListener('click', () => {
+          const isMuted = btnConsoleMicToggle.getAttribute('aria-pressed') === 'true';
+          const nextMuted = !isMuted;
+          btnConsoleMicToggle.setAttribute('aria-pressed', String(nextMuted));
+          btnConsoleMicToggle.textContent = nextMuted
+            ? 'Micrófono silenciado (Mute)'
+            : 'Micrófono activo · Supresión ruido ON';
+          if (consoleSupportNotice) {
+            consoleSupportNotice.textContent = nextMuted
+              ? 'Audio del intérprete silenciado temporalmente (Mute).'
+              : 'Micrófono del intérprete reactivado con supresión de ruido ambiental.';
+            consoleSupportNotice.hidden = false;
+          }
         });
       }
 
@@ -2519,6 +2658,11 @@
       if (btnAppHelp) {
         btnAppHelp.addEventListener('click', () => {
           openDialog('modal-quick-help', btnAppHelp);
+        });
+      }
+      if (btnAppTutorial) {
+        btnAppTutorial.addEventListener('click', () => {
+          openDialog('modal-lsp-tutorial', btnAppTutorial);
         });
       }
 

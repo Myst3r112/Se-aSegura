@@ -146,7 +146,6 @@
   const DYNAMIC_SECOND_MARGIN = 0.25;
   const MAX_TRAIL_POINTS = 14;
   const HUD_TOP2_THROTTLE_MS = 140;
-  const MIN_FRAME_INTERVAL_MS = 16;
   const AUX_DETECT_STRIDE = 3;
   const MOTION_WINDOW = 24;
   const DYNAMIC_STREAK_REQUIRED = 3;
@@ -522,6 +521,75 @@
     return null;
   }
 
+  function resolveComputeProfile() {
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+    const isCoarse = typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false;
+    const minViewport = typeof window !== 'undefined'
+      ? Math.min(window.innerWidth || 1024, window.innerHeight || 768)
+      : 1024;
+    const isTabletUa = /iPad|Tablet/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+    const isPhoneUa = /Android.*Mobile|iPhone|iPod|Mobile/i.test(ua);
+    const deviceMem = (typeof navigator !== 'undefined' && typeof navigator.deviceMemory === 'number')
+      ? navigator.deviceMemory
+      : 8;
+    const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
+
+    const isMobile = isPhoneUa || (isCoarse && !isTabletUa && minViewport <= 600) || deviceMem <= 4 || cores <= 4;
+    const isTablet = !isMobile && (isTabletUa || (isCoarse && minViewport > 600));
+    const tier = isMobile ? 'mobile' : (isTablet ? 'tablet' : 'desktop');
+
+    if (tier === 'mobile') {
+      return {
+        tier: 'mobile',
+        lowPower: true,
+        tfBackend: 'cpu',
+        baseIntervalMs: 40,
+        maxAdaptiveIntervalMs: 96,
+        poseStride: 6,
+        trajEvalStride: 2,
+        maxCanvasWidth: 540,
+        liteOverlay: true,
+        preloadDelayMs: 1400,
+        cameraPortrait: { w: 480, h: 360, maxW: 640, maxH: 480, fps: 24 },
+        cameraLandscape: { w: 640, h: 360, maxW: 640, maxH: 480, fps: 24 }
+      };
+    }
+    if (tier === 'tablet') {
+      return {
+        tier: 'tablet',
+        lowPower: true,
+        tfBackend: 'cpu',
+        baseIntervalMs: 28,
+        maxAdaptiveIntervalMs: 72,
+        poseStride: 4,
+        trajEvalStride: 1,
+        maxCanvasWidth: 768,
+        liteOverlay: false,
+        preloadDelayMs: 1000,
+        cameraPortrait: { w: 640, h: 480, maxW: 960, maxH: 720, fps: 30 },
+        cameraLandscape: { w: 960, h: 540, maxW: 1280, maxH: 720, fps: 30 }
+      };
+    }
+    return {
+      tier: 'desktop',
+      lowPower: false,
+      tfBackend: 'default',
+      baseIntervalMs: 16,
+      maxAdaptiveIntervalMs: 40,
+      poseStride: 2,
+      trajEvalStride: 1,
+      maxCanvasWidth: 1280,
+      liteOverlay: false,
+      preloadDelayMs: 800,
+      cameraPortrait: { w: 640, h: 480, maxW: 1280, maxH: 720, fps: 30 },
+      cameraLandscape: { w: 1280, h: 720, maxW: 1280, maxH: 720, fps: 30 }
+    };
+  }
+
+  const COMPUTE_PROFILE = Object.freeze(resolveComputeProfile());
+
   function loadTfModels({ onProgress } = {}) {
     if (typeof onProgress === 'function') {
       tfProgressCallback = onProgress;
@@ -545,6 +613,9 @@
         await loadLegacyScript(TFJS_SCRIPT_URL);
         if (!window.tf || typeof window.tf.loadGraphModel !== 'function') {
           throw new Error('tfjs-unavailable');
+        }
+        if (COMPUTE_PROFILE.tfBackend === 'cpu' && typeof window.tf.setBackend === 'function') {
+          await window.tf.setBackend('cpu').catch(() => {});
         }
         await window.tf.ready();
 
@@ -611,6 +682,7 @@
         }
 
         loadedTfModels = { dynamic, alphabet, trajectory };
+        console.info(`[SeñaSegura · Perfil Adaptativo] tier=${COMPUTE_PROFILE.tier} | tfBackend=${window.tf.getBackend()} | poseStride=${COMPUTE_PROFILE.poseStride}`);
         activeTfStatusSnapshot = {
           ready: true,
           loading: false,
@@ -662,6 +734,7 @@
   }
 
   window.SenaSeguraVision = Object.freeze({
+    getPerformanceProfile: () => COMPUTE_PROFILE,
     HAND_FEATURES_96,
     KINEMATIC_SEQ_LEN,
     KINEMATIC_NUM_FEATURES,
@@ -754,11 +827,13 @@
 
     const ctx = canvas.getContext('2d');
     const btnStartLabel = btnStart.querySelector('span') || btnStart;
-    const lowPowerDevice =
-      window.matchMedia('(max-width: 767px)').matches || (navigator.hardwareConcurrency || 4) <= 2;
+    const lowPowerDevice = COMPUTE_PROFILE.lowPower;
 
     const COMPLEMENTARY_GESTURE_IDS = new Set(['dni', 'dos_palmas', 'dos_pulgares', 'gracias', 'por_favor', 'dolor']);
 
+    let avgFrameCostMs = 0;
+    let trajEvalStrideCounter = 0;
+    let lastUiStateSig = '';
     let mode = 'idle'; // idle | loading | live
     let cameraAiEnabled = true;
     let sessionToken = 0;
@@ -1038,6 +1113,8 @@
 
     function setStatus(nextMode) {
       mode = nextMode;
+      lastUiStateSig = '';
+      if (panel) panel.dataset.live = String(nextMode === 'live');
       statusBox.setAttribute('data-state', nextMode);
       statusText.textContent = STATUS_TEXT[nextMode];
       if (handsCountEl) {
@@ -1098,6 +1175,9 @@
       const hasTokens = sentenceTokens.length > 0;
       const isLive = mode === 'live';
       const rawText = hasTokens ? composeSentence(sentenceTokens, activeSentenceExpression) : '';
+      const uiSig = `${mode}|${cameraAiEnabled ? 1 : 0}|${hasTokens ? 1 : 0}|${currentProgressPct > 0 ? 1 : 0}|${polishedSentenceText && polishedSentenceText !== rawText ? rawText : ''}`;
+      if (uiSig === lastUiStateSig) return;
+      lastUiStateSig = uiSig;
 
       if (progressWrapEl) {
         progressWrapEl.hidden = currentProgressPct <= 0;
@@ -1264,6 +1344,7 @@
     }
 
     function resetOutput() {
+      lastUiStateSig = '';
       invalidatePolishedSentence();
       lastConfirmed = null;
       sentenceTokens = [];
@@ -1286,6 +1367,8 @@
       resetDynamicCandidate();
       resetSpellCandidate();
       dynamicEvalCounter = 0;
+      trajEvalStrideCounter = 0;
+      avgFrameCostMs = 0;
       isDynamicInferring = false;
       isAlphabetInferring = false;
       isTrajectoryInferring = false;
@@ -1338,9 +1421,16 @@
       const isPortraitMobile = window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
       const clampedAr = isPortraitMobile ? 4 / 3 : 16 / 9;
       if (stage) stage.style.setProperty('--vision-ar', clampedAr.toFixed(4));
-      if (canvas.width !== vw || canvas.height !== vh) {
-        canvas.width = vw;
-        canvas.height = vh;
+      let cw = vw;
+      let ch = vh;
+      if (vw > COMPUTE_PROFILE.maxCanvasWidth) {
+        const scale = COMPUTE_PROFILE.maxCanvasWidth / vw;
+        cw = Math.round(vw * scale);
+        ch = Math.round(vh * scale);
+      }
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
         trailPoints.length = 0;
       }
     }
@@ -1426,11 +1516,16 @@
         throw err;
       }
       const isPortraitMobile = window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
+      const cfg = isPortraitMobile ? COMPUTE_PROFILE.cameraPortrait : COMPUTE_PROFILE.cameraLandscape;
       try {
         return await navigator.mediaDevices.getUserMedia({
-          video: isPortraitMobile
-            ? { facingMode: 'user', aspectRatio: { ideal: 4 / 3 }, width: { ideal: 640 }, height: { ideal: 480 } }
-            : { facingMode: 'user', aspectRatio: { ideal: 16 / 9 }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: {
+            facingMode: 'user',
+            aspectRatio: { ideal: isPortraitMobile ? 4 / 3 : 16 / 9 },
+            width: { ideal: cfg.w, max: cfg.maxW },
+            height: { ideal: cfg.h, max: cfg.maxH },
+            frameRate: { ideal: cfg.fps, max: 30 }
+          },
           audio: false
         });
       } catch (err) {
@@ -1791,7 +1886,10 @@
       }
 
       const now = performance.now();
-      if (now - lastSendAt < MIN_FRAME_INTERVAL_MS || video.currentTime === lastVideoTime) {
+      const adaptiveIntervalMs = COMPUTE_PROFILE.lowPower
+        ? Math.min(COMPUTE_PROFILE.maxAdaptiveIntervalMs, Math.max(COMPUTE_PROFILE.baseIntervalMs, avgFrameCostMs * 1.3))
+        : COMPUTE_PROFILE.baseIntervalMs;
+      if (now - lastSendAt < adaptiveIntervalMs || video.currentTime === lastVideoTime) {
         scheduleNextFrame();
         return;
       }
@@ -1799,6 +1897,7 @@
       lastSendAt = now;
 
       if (visionEngine.type === 'tasks') {
+        const frameStartAt = performance.now();
         let handRes = null;
         let ts = 0;
         try {
@@ -1807,7 +1906,7 @@
           handRes = visionEngine.handLandmarker.detectForVideo(video, ts);
 
           const tfActive = Boolean(tfModels || loadedTfModels);
-          const runPoseNow = Boolean(visionEngine.poseLandmarker) && frameCounter % 2 === 0;
+          const runPoseNow = Boolean(visionEngine.poseLandmarker) && frameCounter % COMPUTE_PROFILE.poseStride === 0;
           const runFaceNow = !tfActive && Boolean(visionEngine.faceLandmarker) && frameCounter % AUX_DETECT_STRIDE === 0;
 
           if (runPoseNow || runFaceNow) {
@@ -1885,6 +1984,8 @@
         try {
           handleResults(handRes, ts);
           consecutiveFrameErrors = 0;
+          const cost = performance.now() - frameStartAt;
+          avgFrameCostMs = avgFrameCostMs > 0 ? (avgFrameCostMs * 0.78 + cost * 0.22) : cost;
         } catch (frameErr) {
           consecutiveFrameErrors += 1;
           console.error('[Cámara IA] Error procesando frame:', frameErr);
@@ -1982,8 +2083,12 @@
         ctx.stroke();
       };
 
-      drawSegmentList(halo, 6);
-      drawSegmentList(stroke, 3);
+      if (COMPUTE_PROFILE.liteOverlay) {
+        drawSegmentList(stroke, 3.2);
+      } else {
+        drawSegmentList(halo, 6);
+        drawSegmentList(stroke, 3);
+      }
 
       [0, 11, 12, 13, 14, 15, 16, 23, 24].forEach((idx) => {
         const pt = points[idx];
@@ -2015,7 +2120,10 @@
       const w = canvas.width;
       const h = canvas.height;
       ctx.save();
-      [[haloColor, 4, 0.42], [lineColor, 2.4, 1]].forEach(([color, width, alpha]) => {
+      const strokePasses = COMPUTE_PROFILE.liteOverlay
+        ? [[lineColor, 2.4, 1]]
+        : [[haloColor, 4, 0.42], [lineColor, 2.4, 1]];
+      strokePasses.forEach(([color, width, alpha]) => {
         ctx.strokeStyle = color;
         ctx.globalAlpha = alpha;
         ctx.lineWidth = width * uiScale;
@@ -2085,7 +2193,7 @@
     }
 
     function drawMotionTrail() {
-      if (!overlayEnabled || trailPoints.length < 3) return;
+      if (COMPUTE_PROFILE.liteOverlay || !overlayEnabled || trailPoints.length < 3) return;
       const uiScale = getCanvasUiScale();
       let totalMove = 0;
       for (let i = 1; i < trailPoints.length; i += 1) {
@@ -2985,13 +3093,16 @@
       const epochAtCall = trajEpoch;
       const spellTrackSnapshot = spellTrackBuffer.slice(-5);
       const ptsSnapshot = Array.isArray(pts) ? pts.map((p) => ({ x: p.x, y: p.y, z: p.z })) : null;
-      const posturesSnapshot = detectCanonicalHandPostures(ptsSnapshot);
-      const geometricId = classifyHand(
-        singleHandCtx.primaryHand,
-        aspect,
-        singleHandCtx.worldFor90,
-        { handedness: singleHandCtx.rawMpSide }
-      ).id;
+      const posturesSnapshot = singleHandCtx.curPostures || detectCanonicalHandPostures(ptsSnapshot);
+      const isHand96dModel = meta.featureMode === 'hand_96d' || expectedDim === HAND_FEATURES_96;
+      const geometricId = isHand96dModel
+        ? null
+        : classifyHand(
+          singleHandCtx.primaryHand,
+          aspect,
+          singleHandCtx.worldFor90,
+          { handedness: singleHandCtx.rawMpSide }
+        ).id;
       const steadyAtCall = Boolean(quickSteady);
       isAlphabetInferring = true;
 
@@ -3484,17 +3595,21 @@
         if (activeTf.trajectory) {
           const normalObj = pts3d ? computePalmNormalUnit(pts3d) : { x: 0, y: 0, z: 1 };
           pushTrajectoryFrame(primaryHand, rawMpSide, aspect, [normalObj.x, normalObj.y, normalObj.z], now, worldFor90);
-          evaluateTrajectoryGru(curPostures, now);
+          if (COMPUTE_PROFILE.trajEvalStride <= 1 || (++trajEvalStrideCounter % COMPUTE_PROFILE.trajEvalStride === 0)) {
+            evaluateTrajectoryGru(curPostures, now);
+          }
         }
         if (activeTf.alphabet) {
           evaluateStaticAlphabetTf(pts3d, quickSteady, now, singleHandCtx, aspect);
         }
       }
 
-      evaluateComplementaryLspGestures(handEntries, allWorldLandmarks, poseForFrame, bio, aspect, now, {
-        spellingSessionActive,
-        dynActive: dynCandidate.streak > 0 || isDynamicInferring
-      });
+      if (!(handEntries.length === 1 && spellingSessionActive)) {
+        evaluateComplementaryLspGestures(handEntries, allWorldLandmarks, poseForFrame, bio, aspect, now, {
+          spellingSessionActive,
+          dynActive: dynCandidate.streak > 0 || isDynamicInferring
+        });
+      }
     }
 
     function runGeometricFallbackFlow(handEntries, allWorldLandmarks, allHandedness, poseForFrame, bio, aspect, now) {
@@ -4024,10 +4139,10 @@
       };
       if (typeof window.requestIdleCallback === 'function') {
         preloadUsingIdle = true;
-        preloadHandle = window.requestIdleCallback(runPreload, { timeout: 1500 });
+        preloadHandle = window.requestIdleCallback(runPreload, { timeout: COMPUTE_PROFILE.preloadDelayMs + 900 });
       } else {
         preloadUsingIdle = false;
-        preloadHandle = setTimeout(runPreload, 800);
+        preloadHandle = setTimeout(runPreload, COMPUTE_PROFILE.preloadDelayMs);
       }
     }
 

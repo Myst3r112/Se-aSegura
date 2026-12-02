@@ -104,6 +104,10 @@
   const BOILERPLATE_PHRASES = [
     'necesito comunicarme en lengua de senas',
     'lengua de senas peruana',
+    'lenguaje de senas',
+    'necesito atencion',
+    'atencion en lengua de senas',
+    'atencion en lenguaje de senas',
     'como modelo de lenguaje',
     'no puedo interpretar',
     'lo siento, no entiendo',

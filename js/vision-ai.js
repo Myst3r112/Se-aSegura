@@ -105,7 +105,9 @@
     kinematicEnieThreshold: 0.64,
     kinematicEnieInstantThreshold: 0.80,
     kinematicStaticCeiling: 0.35,
-    kinematicEnieMinSpanRatio: 0.12
+    kinematicEnieMinSpanRatio: 0.16,
+    kinematicZMinSpanXRatio: 0.28,
+    kinematicZMinSpanYRatio: 0.18
   });
 
   const CONFIRM_MS = 320;
@@ -1193,9 +1195,7 @@
 
     function shouldPolishTokens(tokens) {
       if (!Array.isArray(tokens) || !tokens.length) return false;
-      const wordCount = tokens.filter((t) => t && t.kind === 'word').length;
-      const hasLetters = tokens.some((t) => t && t.kind === 'letter');
-      return wordCount >= 2 || (wordCount >= 1 && hasLetters);
+      return tokens.filter((t) => t && t.kind === 'word').length >= 2;
     }
 
     function runAutoPolish(reason) {
@@ -2743,9 +2743,11 @@
         if (
           pEnie >= VISION_CONFIG.kinematicEnieThreshold &&
           pStatic < VISION_CONFIG.kinematicStaticCeiling &&
+          !(postures && postures.pinkyExt) &&
           !activeIncompatible &&
           !isWristSteady(spellTrackBuffer, 4) &&
           motion.spanX >= VISION_CONFIG.kinematicEnieMinSpanRatio * lastPalmNow &&
+          (motion.reversals || 0) >= 1 &&
           enieV2ContextOk
         ) {
           matchedDyn = {
@@ -2778,7 +2780,9 @@
           !postures.middleExt &&
           !postures.ringExt &&
           !postures.pinkyExt &&
-          !postures.pointingDownIndex
+          !postures.pointingDownIndex &&
+          !postures.thumbAbductedL &&
+          !postures.indexLateral
         );
         const zPostureOk = Boolean(zIndexPosture && !postures.pinkyExt && !zActiveIncompatible);
         const zGruStrong = pZ >= 0.72 && motion.zSpanX >= 0.28 * lastPalmNow && motion.zSpanY >= 0.20 * lastPalmNow;
@@ -2787,12 +2791,19 @@
           pStatic < 0.85 &&
           (pZ >= 0.18 || (motion.zSpanX >= 0.38 * lastPalmNow && motion.zSpanY >= 0.26 * lastPalmNow));
         if (isKinematicV2) {
-          if ((pZ >= 0.72 && pStatic < 0.30 && zPostureOk && motion.zSpanX >= 0.20 * lastPalmNow) || (zPostureOk && zHybridConsensus)) {
+          const zV2MotionOk =
+            pZ >= 0.72 &&
+            pStatic < 0.30 &&
+            zPostureOk &&
+            motion.zSpanX >= VISION_CONFIG.kinematicZMinSpanXRatio * lastPalmNow &&
+            motion.zSpanY >= VISION_CONFIG.kinematicZMinSpanYRatio * lastPalmNow &&
+            (motion.zMotionOk || (motion.reversals || 0) >= 2);
+          if (zV2MotionOk || (zPostureOk && zHybridConsensus)) {
             matchedDyn = {
               label: 'Z',
               score: Math.min(0.99, Math.max(pZ, 0.74)),
               rawProb: Math.max(bestProb, pZ),
-              streakReq: (pZ >= 0.86 || motion.zMotionOk) ? 1 : 2
+              streakReq: motion.zMotionOk ? 1 : 2
             };
           }
         } else if (zPostureOk && (zGruStrong || zHybridConsensus)) {
